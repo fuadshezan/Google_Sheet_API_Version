@@ -771,11 +771,11 @@ async def insert_sales_raw(req: InsertOrderRequest, user: dict = Depends(get_cur
         next_row = len(all_values) + 1  # +1 for header, +1 to get to the next empty row
         print(f"Next Sales Row: {next_row}")
         sales_sheet.update_cell(next_row, 1, order_id)  # A: Order ID
-        sales_sheet.update_cell(next_row, 7, req.sales.discounted_price)  # G: Discounted Price
-        sales_sheet.update_cell(next_row, 9, req.sales.delivery_platform)  # I: Delivery Platform
+        sales_sheet.update_cell(next_row, 6, req.sales.discounted_price)  # G: Discounted Price
+        sales_sheet.update_cell(next_row, 8, req.sales.delivery_platform)  # I: Delivery Platform
         # sales_sheet.update_cell(next_row, 10, delivery_charges.get(req.sales.delivery_platform, 0))  # J: Delivery Charge
-        sales_sheet.update_cell(next_row, 14, "Processing")  # Order status N: Discounted Price
-        sales_sheet.update_cell(next_row, 15, req.sales.sales_by)  # O: Sales By
+        sales_sheet.update_cell(next_row, 11, "Processing")  # Order status N: Discounted Price
+        sales_sheet.update_cell(next_row, 12, req.sales.sales_by)  # O: Sales By
         
 
         return {

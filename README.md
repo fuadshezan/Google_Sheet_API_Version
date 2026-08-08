@@ -271,15 +271,13 @@ cd "your/project/directory"
 
 ### 2. Install Python dependencies
 
-```bash
-pip install fastapi uvicorn gspread google-auth python-dotenv requests pandas pyjwt
-```
-
-Or with specific versions:
+This project uses [uv](https://docs.astral.sh/uv/) as its package manager. [Install uv](https://docs.astral.sh/uv/getting-started/installation/) if you don't have it yet, then run:
 
 ```bash
-pip install fastapi==0.109.0 uvicorn==0.27.0 gspread==6.2.1 google-auth==2.48.0 python-dotenv==1.1.1 requests==2.32.4 pandas==2.3.0 pyjwt==2.8.0
+uv sync
 ```
+
+This creates a `.venv` and installs the exact versions pinned in `uv.lock` (from `pyproject.toml`).
 
 ---
 
@@ -411,13 +409,13 @@ Create a `UserName` sheet in your Google Spreadsheet with these columns:
 Start the FastAPI server:
 
 ```bash
-python main.py
+uv run main.py
 ```
 
 Or with Uvicorn directly:
 
 ```bash
-uvicorn main:app --host 127.0.0.1 --port 8000 --reload
+uv run uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 **Access the application:**
@@ -442,22 +440,22 @@ uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 
 **Test Google Sheets connection:**
 ```bash
-python connect_sheet.py
+uv run connect_sheet.py
 ```
 
 **Test Pathao API standalone:**
 ```bash
-python pathao_courier.py DA010226MAN7CG
+uv run pathao_courier.py DA010226MAN7CG
 ```
 
 **Test Steadfast API standalone:**
 ```bash
-python steadfast_courier.py 123456
+uv run steadfast_courier.py 123456
 ```
 
 **Run standalone status update pipeline:**
 ```bash
-python update_order_status.py
+uv run update_order_status.py
 ```
 
 ---
