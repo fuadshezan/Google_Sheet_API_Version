@@ -610,7 +610,16 @@ async def update_single_status(order_id: str, user: dict = Depends(get_current_u
             order_info = steadfast.get_order_by_consignment(consignment_id)
             if not order_info or "delivery_status" not in order_info:
                 raise HTTPException(status_code=502, detail=f"Steadfast API returned no status for {consignment_id}")
-            new_status = order_info["delivery_status"]
+            # If the delivery status is cancelled then it will Return otherwise it will return the status of the order
+            if order_info["delivery_status"].lower() == "cancelled":
+                new_status = "Return"
+            elif order_info["delivery_status"].lower() == "delivered":
+                new_status = "Delivered"
+            elif order_info["delivery_status"].lower() == "partial_delivered":
+                new_status = "Partial Delivery"
+            else:
+                new_status = order_info["delivery_status"]
+            # new_status= "Return" if order_info["delivery_status"].lower() == "cancelled" else order_info["delivery_status"]
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"Failed to fetch from Steadfast: {e}")
     else:
@@ -619,6 +628,13 @@ async def update_single_status(order_id: str, user: dict = Depends(get_current_u
     # Update the cell in Google Sheet
     try:
         # Column numbers are 1-based
+        # if delivery_platfrom has Inside and new status is Return then new status will be "Return Inside" or if it is Return and has Outside or Subcity then "Return Outside"
+        if "Inside" in delivery_platform and new_status.lower() == "return":
+            new_status = "Return Inside"
+        elif ("Outside" in delivery_platform or "Subcity" in delivery_platform) and new_status.lower() == "return":
+            new_status = "Return Outside"
+
+            
         status_col = status_idx + 1
         worksheet.update_cell(row_number, status_col, new_status)
         
