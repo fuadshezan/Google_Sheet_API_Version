@@ -1,10 +1,23 @@
+import os
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
 import gspread
 from google.oauth2.service_account import Credentials
 from google.auth.exceptions import DefaultCredentialsError
 import pandas as pd
 from pathao_courier import PathaoCourier, PathaoAuthError
 from steadfast_courier import SteadfastCourier
+
+# Courier calls are I/O-bound, so a small bounded pool removes the
+# wait-for-the-previous-order cost without hammering live APIs.
+# Lower this in .env if Pathao/Steadfast start returning 429s.
+try:
+    STATUS_WORKERS = max(1, int(os.getenv("STATUS_UPDATE_WORKERS", "8")))
+except (TypeError, ValueError):
+    STATUS_WORKERS = 8
 
 # ── Google Sheets Connection ─────────────────────────────────────────────────
 
@@ -113,18 +126,97 @@ def _detect_platform(delivery_platform):
     return None
 
 
-def fetch_statuses(df):
+def fetch_statuses(df, errors_out=None):
     """
     For each row with a Consignment ID, detect the courier from
     'Delivery Platform' and call the right API.
+
+    The calls are I/O-bound and independent, so a bounded thread pool runs
+    them concurrently. The wall time becomes roughly the slowest batch
+    instead of the sum of every request; each individual request still takes
+    as long as Pathao/Steadfast take to answer.
+
+    The pool is deliberately bounded because courier APIs rate-limit and this
+    is a live production sheet. Override the worker count with
+    STATUS_UPDATE_WORKERS in .env (default 8).
+
+    Args:
+        errors_out: Optional list. When provided, fetch/init failures are
+            appended to it so the API can surface them to the UI.
 
     Returns a dict: { Order ID : new_status }
     """
     pathao = None
     steadfast = None
+    client_lock = threading.Lock()
     status_map = {}
     errors = []
 
+    def get_pathao():
+        nonlocal pathao
+        if pathao is not None:
+            return pathao
+        with client_lock:
+            if pathao is None:
+                try:
+                    pathao = PathaoCourier()
+                except (EnvironmentError, PathaoAuthError) as e:
+                    print(f"  ERROR: Pathao init failed: {e}")
+                    print("  Skipping all Pathao orders.")
+                    pathao = "FAILED"
+                    errors.append(f"Pathao init: {e}")
+            return pathao
+
+    def get_steadfast():
+        nonlocal steadfast
+        if steadfast is not None:
+            return steadfast
+        with client_lock:
+            if steadfast is None:
+                try:
+                    steadfast = SteadfastCourier()
+                except EnvironmentError as e:
+                    print(f"  ERROR: Steadfast init failed: {e}")
+                    print("  Skipping all Steadfast orders.")
+                    steadfast = "FAILED"
+                    errors.append(f"Steadfast init: {e}")
+            return steadfast
+
+    def fetch_one(task):
+        order_id, consignment_id, courier = task
+
+        if courier == "pathao":
+            client = get_pathao()
+            if client == "FAILED":
+                return order_id, consignment_id, "Pathao", None, None, True
+            order_info = client.get_order_info(consignment_id)
+            if order_info and "order_status" in order_info:
+                return order_id, consignment_id, "Pathao", order_info["order_status"], None, False
+            return (
+                order_id,
+                consignment_id,
+                "Pathao",
+                None,
+                f"Pathao fetch failed: {order_id} ({consignment_id})",
+                False,
+            )
+
+        client = get_steadfast()
+        if client == "FAILED":
+            return order_id, consignment_id, "Steadfast", None, None, True
+        order_info = client.get_order_by_consignment(consignment_id)
+        if order_info and "delivery_status" in order_info:
+            return order_id, consignment_id, "Steadfast", order_info["delivery_status"], None, False
+        return (
+            order_id,
+            consignment_id,
+            "Steadfast",
+            None,
+            f"Steadfast fetch failed: {order_id} ({consignment_id})",
+            False,
+        )
+
+    tasks = []
     for _, row in df.iterrows():
         order_id = row["Order ID"]
         consignment_id = str(row["Consignment ID"]).strip()
@@ -135,56 +227,44 @@ def fetch_statuses(df):
             print(f"  {order_id} | {platform} -> Skipped (not Pathao/Steadfast)")
             continue
 
-        if courier == "pathao":
-            # Lazy init Pathao client
-            if pathao is None:
-                try:
-                    pathao = PathaoCourier()
-                except (EnvironmentError, PathaoAuthError) as e:
-                    print(f"  ERROR: Pathao init failed: {e}")
-                    print("  Skipping all Pathao orders.")
-                    pathao = "FAILED"  # sentinel to skip future attempts
-                    errors.append(f"Pathao init: {e}")
-                    continue
+        tasks.append((order_id, consignment_id, courier))
 
-            if pathao == "FAILED":
-                print(f"  {order_id} | Pathao | {consignment_id} -> Skipped (Pathao unavailable)")
-                continue
+    if not tasks:
+        if errors_out is not None:
+            errors_out.extend(errors)
+        if errors:
+            print(f"\n  Warnings: {len(errors)} order(s) had issues.")
+        return status_map
 
-            order_info = pathao.get_order_info(consignment_id)
-            if order_info and "order_status" in order_info:
-                new_status = order_info["order_status"]
+    workers = max(1, min(STATUS_WORKERS, len(tasks)))
+    print(f"  Fetching {len(tasks)} status(es) with {workers} worker(s)...")
+    fetch_started = time.perf_counter()
+
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        future_to_task = {executor.submit(fetch_one, task): task for task in tasks}
+        for future in as_completed(future_to_task):
+            task = future_to_task[future]
+            try:
+                order_id, consignment_id, provider, new_status, error, skipped = future.result()
+            except Exception as e:
+                order_id, consignment_id, courier = task
+                provider = "Pathao" if courier == "pathao" else "Steadfast"
+                new_status, skipped = None, False
+                error = f"{provider} fetch failed: {order_id} ({consignment_id}): {e}"
+
+            if skipped:
+                print(f"  {order_id} | {provider} | {consignment_id} -> Skipped ({provider} unavailable)")
+            elif new_status is not None:
                 status_map[order_id] = new_status
-                print(f"  {order_id} | Pathao | {consignment_id} -> {new_status}")
+                print(f"  {order_id} | {provider} | {consignment_id} -> {new_status}")
             else:
-                print(f"  {order_id} | Pathao | {consignment_id} -> Failed to fetch")
-                errors.append(f"Pathao fetch failed: {order_id}")
+                print(f"  {order_id} | {provider} | {consignment_id} -> Failed to fetch")
+                if error:
+                    errors.append(error)
 
-        elif courier == "steadfast":
-            # Lazy init Steadfast client
-            if steadfast is None:
-                try:
-                    steadfast = SteadfastCourier()
-                except EnvironmentError as e:
-                    print(f"  ERROR: Steadfast init failed: {e}")
-                    print("  Skipping all Steadfast orders.")
-                    steadfast = "FAILED"
-                    errors.append(f"Steadfast init: {e}")
-                    continue
-
-            if steadfast == "FAILED":
-                print(f"  {order_id} | Steadfast | {consignment_id} -> Skipped (Steadfast unavailable)")
-                continue
-
-            order_info = steadfast.get_order_by_consignment(consignment_id)
-            if order_info and "delivery_status" in order_info:
-                new_status = order_info["delivery_status"]
-                status_map[order_id] = new_status
-                print(f"  {order_id} | Steadfast | {consignment_id} -> {new_status}")
-            else:
-                print(f"  {order_id} | Steadfast | {consignment_id} -> Failed to fetch")
-                errors.append(f"Steadfast fetch failed: {order_id}")
-
+    print(f"  Status fetch finished in {time.perf_counter() - fetch_started:.1f}s.")
+    if errors_out is not None:
+        errors_out.extend(errors)
     if errors:
         print(f"\n  Warnings: {len(errors)} order(s) had issues.")
 

@@ -10,7 +10,7 @@
     <!-- Bootstrap Icons -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
     <!-- DataTables + Bootstrap 5 -->
-    <link href="https://cdn.datatables.net/2.1.8/css/dataTables.bootstrap5.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/datatables.net-bs5@2.1.8/css/dataTables.bootstrap5.min.css" rel="stylesheet">
 
     <!-- Custom CSS -->
     <link rel="stylesheet" href="/static/css/sheet-common.css">
@@ -64,6 +64,10 @@
                 font-size: 0.75rem;
             }
         }
+            @media (max-width: 991.98px) {
+            /* The mobile view is a fixed card layout, not the desktop column table. */
+            .columns-button { display: none !important; }
+        }
     </style>
 </head>
 <body>
@@ -116,7 +120,7 @@
                 <div class="user-avatar" id="userAvatar">A</div>
                 <div>
                     <div class="sidebar-user-name" id="userName">User</div>
-                    <span id="userRole" class="badge bg-info" style="font-size:0.68rem;">Role</span>
+                    <span id="userRole" class="badge bg-info" style="font-size:0.7rem;">Role</span>
                 </div>
             </div>
             <button onclick="auth.logout()" class="btn-logout">
@@ -145,7 +149,7 @@
 
         <!-- Date Range Filter -->
         <div class="filter-card">
-            <div class="row g-2 align-items-end mb-2 d-md-none">
+            <div class="row g-2 align-items-end mb-2 d-lg-none">
                 <div class="col-12">
                     <label for="mobileSearch" class="form-label" style="font-size:0.78rem;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:.04em;">Search Order</label>
                     <input type="text" class="form-control form-control-sm" id="mobileSearch" placeholder="Contact, Name, or Order ID...">
@@ -223,14 +227,15 @@
     <!-- Scripts -->
     <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="https://cdn.datatables.net/2.1.8/js/dataTables.min.js"></script>
-    <script src="https://cdn.datatables.net/2.1.8/js/dataTables.bootstrap5.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/datatables.net@2.1.8/js/dataTables.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/datatables.net-bs5@2.1.8/js/dataTables.bootstrap5.min.js"></script>
 
     <!-- Core Modules -->
     <script src="/static/js/auth.js"></script>
     <script src="/static/js/ui.js"></script>
     <script src="/static/js/api.js"></script>
     <script src="/static/js/common.js"></script>
+    <script src="/static/js/column-manager.js"></script>
 
     <!-- Inline Sales Script with Date Filter -->
     <script>
@@ -294,14 +299,14 @@ function renderTable(headers, rows, preservePage = false) {
         "date"
     ];
 
-    const visibleColumnIndices = [];
-    const visibleHeaders = [];
-    headers.forEach((h, i) => {
+    // The table now carries every returned column; the manager hides the
+    // non-curated ones on first visit so the default view stays the same
+    // eight columns. Users can reveal any of the rest from the drawer.
+    const visibleColumnIndices = headers.map((_, i) => i);
+    const visibleHeaders = headers.slice();
+    const defaultHiddenColumns = headers.filter((h) => {
         const headerLower = (h || "").toLowerCase().trim();
-        if (DESKTOP_VISIBLE_COLUMNS.includes(headerLower)) {
-            visibleHeaders.push(h);
-            visibleColumnIndices.push(i);
-        }
+        return !DESKTOP_VISIBLE_COLUMNS.includes(headerLower);
     });
 
     window.currentOrderRows = [];
@@ -403,6 +408,11 @@ function renderTable(headers, rows, preservePage = false) {
         order: [],
         scrollX: true,
         columnDefs: [{ targets: -1, orderable: false }]
+    });
+
+    columnManager.refresh(visibleHeaders, currentDataTable, {
+        actionColumnCount: 1,
+        defaultHidden: defaultHiddenColumns,
     });
 
     if (preservePage && currentPage > 0) {
@@ -596,9 +606,11 @@ function renderMobileCards(headers, rows, preservePage = false) {
     updateFilterInfo();
 }
 
-// Unified render based on viewport
+// Unified render based on viewport — 991.98px matches the sidebar's own
+// off-canvas breakpoint, so touch-sized tablets get the finger-friendly
+// card list instead of the dense scrollX table meant for a mouse + wide screen.
 function renderData(headers, rows, preservePage = false) {
-    const isMobile = window.innerWidth <= 767.98;
+    const isMobile = window.innerWidth <= 991.98;
     if (isMobile) {
         renderMobileCards(headers, rows, preservePage);
     } else {
@@ -647,6 +659,61 @@ function renderData(headers, rows, preservePage = false) {
                 .catch(err => {
                     ui.showToast(`Failed to update status: ${err.message}`, "danger");
                 });
+            }
+
+            async function updateStatuses() {
+                const btn = document.getElementById("btnUpdate");
+                if (!btn) return;
+                const originalHTML = btn.innerHTML;
+
+                btn.disabled = true;
+                btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Updating...';
+                ui.showLoading("Fetching delivery statuses from Pathao / Steadfast...");
+
+                try {
+                    const result = await api.updateStatuses();
+
+                    ui.showToast(
+                        `Status update complete! ${result.updated} of ${result.with_consignment} orders updated.`,
+                        "success"
+                    );
+
+                    // The refreshed table is the detail view; keep the toast
+                    // stream short so a large update does not talk for minutes.
+                    const details = result.details || [];
+                    const errors = result.errors || [];
+                    const shownDetails = details.slice(0, 3);
+                    const shownErrors = errors.slice(0, 5);
+
+                    shownDetails.forEach((detail, idx) => {
+                        setTimeout(() => {
+                            ui.showToast(`${detail.order_id}: ${detail.status}`, "info");
+                        }, (idx + 1) * 300);
+                    });
+
+                    shownErrors.forEach((error, idx) => {
+                        setTimeout(() => {
+                            ui.showToast(error, "warning");
+                        }, (shownDetails.length + idx + 1) * 300);
+                    });
+
+                    if (errors.length > shownErrors.length) {
+                        setTimeout(() => {
+                            ui.showToast(
+                                `${errors.length - shownErrors.length} more warning(s). Check the server log for details.`,
+                                "warning"
+                            );
+                        }, (shownDetails.length + shownErrors.length + 1) * 300);
+                    }
+
+                    setTimeout(() => loadSalesData(true), 1000);
+                } catch (err) {
+                    ui.showToast(`Failed to update statuses: ${err.message}`, "danger");
+                } finally {
+                    ui.hideLoading();
+                    btn.disabled = false;
+                    btn.innerHTML = originalHTML;
+                }
             }
 
             function loadSalesData(preservePage = false) {
@@ -702,6 +769,10 @@ function renderData(headers, rows, preservePage = false) {
 
                 ui.init();
                 ui.setupUserProfile();
+                columnManager.init({
+                    sheetName: SHEET_NAME,
+                    keyColumns: ["Order ID", "Name", "Amount", "Status", "Date"],
+                });
 
                 // Setup navigation
                 api.fetchSheets().then(data => {
@@ -713,17 +784,28 @@ function renderData(headers, rows, preservePage = false) {
 
                 // Event listeners
                 document.getElementById("btnRefresh").addEventListener("click", () => loadSalesData());
+                document.getElementById("btnUpdate").addEventListener("click", updateStatuses);
                 document.getElementById("btnApplyFilter").addEventListener("click", () => {
                     currentDateFrom = document.getElementById("dateFrom").value || null;
                     currentDateTo   = document.getElementById("dateTo").value || null;
                     loadSalesData();
                 });
-                // Re‑render on window resize (debounced)
+                // Re-render on breakpoint crossing only (debounced), client-side —
+                // a full network refetch on every resize meant phone rotation
+                // (which also fires 'resize') reloaded from the server and
+                // flashed the loading overlay on every orientation change.
                 let resizeTimeout;
+                let lastIsMobile = window.innerWidth <= 991.98;
                 window.addEventListener('resize', () => {
                     clearTimeout(resizeTimeout);
                     resizeTimeout = setTimeout(() => {
-                        loadSalesData(true);
+                        const isMobile = window.innerWidth <= 991.98;
+                        if (isMobile !== lastIsMobile) {
+                            lastIsMobile = isMobile;
+                            if (globalHeaders.length > 0 && globalRows.length > 0) {
+                                renderData(globalHeaders, globalRows, true);
+                            }
+                        }
                     }, 250);
                 });
                 document.getElementById("btnClearFilter").addEventListener("click", () => {
@@ -741,7 +823,7 @@ function renderData(headers, rows, preservePage = false) {
                 });
 
                 document.getElementById("mobileSearch").addEventListener("input", () => {
-                    if (window.innerWidth <= 767.98) {
+                    if (window.innerWidth <= 991.98) {
                         if (globalHeaders.length > 0 && globalRows.length > 0) {
                             renderMobileCards(globalHeaders, globalRows, false);
                         }

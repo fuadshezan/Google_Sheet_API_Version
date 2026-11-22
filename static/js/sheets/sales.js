@@ -241,31 +241,38 @@ console.log("[SALES.JS] Script loaded");
 
         try {
             const result = await api.updateStatuses();
-            
+
             ui.showToast(
                 `Status update complete! ${result.updated} of ${result.with_consignment} orders updated.`,
                 "success"
             );
 
-            // Show details for each updated order
-            if (result.details && result.details.length > 0) {
-                result.details.forEach((detail, idx) => {
-                    setTimeout(() => {
-                        ui.showToast(
-                            `${detail.order_id}: ${detail.status}`,
-                            "info"
-                        );
-                    }, (idx + 1) * 500);
-                });
-            }
+            // The refreshed table is the detail view. Keep the toast stream
+            // short so a 100-order update doesn't keep talking for a minute.
+            const details = result.details || [];
+            const errors = result.errors || [];
+            const shownDetails = details.slice(0, 3);
+            const shownErrors = errors.slice(0, 5);
 
-            // Show errors if any
-            if (result.errors && result.errors.length > 0) {
-                result.errors.forEach((error, idx) => {
-                    setTimeout(() => {
-                        ui.showToast(error, "warning");
-                    }, (result.details.length + idx + 1) * 500);
-                });
+            shownDetails.forEach((detail, idx) => {
+                setTimeout(() => {
+                    ui.showToast(`${detail.order_id}: ${detail.status}`, "info");
+                }, (idx + 1) * 300);
+            });
+
+            shownErrors.forEach((error, idx) => {
+                setTimeout(() => {
+                    ui.showToast(error, "warning");
+                }, (shownDetails.length + idx + 1) * 300);
+            });
+
+            if (errors.length > shownErrors.length) {
+                setTimeout(() => {
+                    ui.showToast(
+                        `${errors.length - shownErrors.length} more warning(s). Check the server log for details.`,
+                        "warning"
+                    );
+                }, (shownDetails.length + shownErrors.length + 1) * 300);
             }
 
             // Refresh data to show updated statuses

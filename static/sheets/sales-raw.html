@@ -4,44 +4,51 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sales Raw - Aesthetico Dashboard</title>
+    <meta name="theme-color" content="#1a211e">
+    <meta name="description" content="Sales Raw order entry and raw ledger for Aesthetico.">
+    <title>Sales Raw · Aesthetico Order Desk</title>
+
+    <link rel="icon"
+        href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23c2411b'/%3E%3Cpath d='M9 8h12a2 2 0 0 1 2 2v12l-5-3-5 3-5-3V10a2 2 0 0 1 2-2Z' fill='%23fcfcf9'/%3E%3Ccircle cx='13' cy='13' r='1.6' fill='%23c2411b'/%3E%3C/svg%3E">
 
     <!-- Bootstrap 5.3 -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <!-- Bootstrap Icons -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-    <!-- DataTables + Bootstrap 5 -->
-    <link href="https://cdn.datatables.net/2.1.8/css/dataTables.bootstrap5.min.css" rel="stylesheet">
     <!-- Select2 -->
-    <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/select2-bootstrap-5-theme@1.3.0/dist/select2-bootstrap-5-theme.min.css"
-        rel="stylesheet" />
+        rel="stylesheet">
 
-    <!-- Custom CSS -->
+    <!-- Order desk -->
     <link rel="stylesheet" href="/static/css/sheet-common.css">
+    <link rel="stylesheet" href="/static/css/sales-raw.css">
     <link rel="stylesheet" href="/static/css/sales-raw-modal.css">
 </head>
 
 <body>
 
+    <a class="skip-link" href="#tableCard">Skip to orders</a>
+
     <!-- Loading Overlay -->
     <div id="loadingOverlay" class="loading-overlay">
         <div class="loading-spinner-box">
-            <div class="spinner-border text-primary" style="width:2.5rem;height:2.5rem;" role="status"></div>
-            <p id="loadingText">Loading...</p>
+            <div class="spinner-border" role="status" aria-hidden="true"></div>
+            <p id="loadingText">Loading…</p>
         </div>
     </div>
 
     <!-- Toast Container -->
-    <div id="toastContainer" class="toast-container"></div>
+    <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="false"></div>
 
     <!-- Mobile Topbar -->
     <header class="mobile-topbar d-print-none">
-        <button class="hamburger" id="hamburger" aria-label="Toggle navigation">
+        <button class="hamburger" id="hamburger" aria-label="Toggle navigation" aria-controls="sidebar"
+            aria-expanded="false">
             <span></span><span></span><span></span>
         </button>
         <a href="/" class="mobile-topbar-brand">
-            <div class="brand-icon"><i class="bi bi-bar-chart-line-fill"></i></div>
+            <div class="brand-icon"><i class="bi bi-tag-fill" aria-hidden="true"></i></div>
             <span class="brand-name">Aesthetico</span>
         </a>
         <span class="mobile-topbar-title">Sales Raw</span>
@@ -51,10 +58,10 @@
     <div class="sidebar-overlay" id="sidebarOverlay"></div>
 
     <!-- Sidebar -->
-    <aside class="sidebar d-print-none">
+    <aside class="sidebar d-print-none" id="sidebar">
         <div class="sidebar-brand">
             <div class="sidebar-brand-icon">
-                <i class="bi bi-bar-chart-line-fill"></i>
+                <i class="bi bi-tag-fill" aria-hidden="true"></i>
             </div>
             <div class="sidebar-brand-text">
                 <span class="brand-name">Aesthetico</span>
@@ -63,8 +70,13 @@
         </div>
 
         <div class="sidebar-section-label">Navigation</div>
-        <nav id="sheetList">
-            <!-- Populated by JavaScript -->
+        <nav id="sheetList" aria-label="Sheets">
+            <div class="nav-skeleton" aria-hidden="true"></div>
+            <div class="nav-skeleton" aria-hidden="true"></div>
+            <div class="nav-skeleton" aria-hidden="true"></div>
+            <div class="nav-skeleton" aria-hidden="true"></div>
+            <div class="nav-skeleton" aria-hidden="true"></div>
+            <div class="nav-skeleton" aria-hidden="true"></div>
         </nav>
 
         <div class="sidebar-user">
@@ -72,186 +84,419 @@
                 <div class="user-avatar" id="userAvatar">A</div>
                 <div>
                     <div class="sidebar-user-name" id="userName">User</div>
-                    <span id="userRole" class="badge bg-info" style="font-size:0.68rem;">Role</span>
+                    <span id="userRole" class="badge">Role</span>
                 </div>
             </div>
             <button onclick="auth.logout()" class="btn-logout">
-                <i class="bi bi-box-arrow-right"></i> Logout
+                <i class="bi bi-box-arrow-right" aria-hidden="true"></i> Logout
             </button>
         </div>
     </aside>
 
     <!-- Main Content -->
     <main class="main-content">
-        <!-- Top Bar -->
-        <div class="top-bar">
-            <div>
-                <h4 class="mb-0" id="sheetTitle">Sales Raw</h4>
-                <small class="text-muted" id="sheetInfo">Loading...</small>
-            </div>
-            <div class="d-flex gap-2">
-                <button id="btnRefresh" class="btn btn-sm btn-outline-primary" disabled>
-                    <i class="bi bi-arrow-clockwise me-1"></i>Refresh
-                </button>
-                <button id="btnInsert" class="btn btn-sm btn-success" style="display: none;"
-                    data-bs-toggle="modal" data-bs-target="#insertOrderModal">
-                    <i class="bi bi-plus-lg me-1"></i><span class="d-none d-sm-inline">Insert </span>Order
-                </button>
-            </div>
-        </div>
-
-        <!-- Table Container -->
-        <div class="table-container">
-            <!-- Empty State -->
-            <div id="emptyState" class="empty-state">
-                <i class="bi bi-table"></i>
-                <h5>No Data</h5>
-                <p>Select a sheet from the sidebar to view data.</p>
-            </div>
-
-            <!-- Table Wrapper -->
-            <div id="tableWrapper" class="d-none">
-                <div class="table-responsive-wrapper">
-                    <table id="dataTable" class="table table-striped table-hover table-sm mb-0">
-                        <thead><tr></tr></thead>
-                        <tbody></tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    </main>
-
-    <!-- Insert Order Modal -->
-    <div class="modal fade" id="insertOrderModal" tabindex="-1" aria-labelledby="insertOrderModalLabel"
-        aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-scrollable modal-fullscreen-sm-down">
-            <div class="modal-content">
-                <div class="modal-header" style="background: linear-gradient(135deg,#4f46e5,#7c3aed); color:#fff;">
-                    <h5 class="modal-title" id="insertOrderModalLabel">
-                        <i class="bi bi-cart-plus me-2"></i>Insert New Order
-                    </h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body">
-                    <form id="insertOrderForm">
-                        <!-- Customer Info Section -->
-                        <div class="card mb-3">
-                            <div class="card-header">
-                                <i class="bi bi-person me-1"></i> Customer Information
-                            </div>
-                            <div class="card-body">
-                                <div class="row g-3">
-                                    <div class="col-md-4 col-12">
-                                        <label for="customerName" class="form-label">Customer Name <span
-                                                class="text-danger">*</span></label>
-                                        <input type="text" class="form-control" id="customerName"
-                                            placeholder="Enter customer name" required>
-                                    </div>
-                                    <div class="col-md-4 col-12">
-                                        <label for="customerContact" class="form-label">Contact Number <span
-                                                class="text-danger">*</span></label>
-                                        <input type="text" class="form-control" id="customerContact"
-                                            placeholder="01XXXXXXXXX" required>
-                                    </div>
-                                    <div class="col-md-4 col-12">
-                                        <label for="customerAddress" class="form-label">Address <span
-                                                class="text-danger">*</span></label>
-                                        <input type="text" class="form-control" id="customerAddress"
-                                            placeholder="Enter delivery address" required>
-                                    </div>
-                                    <div class="col-md-3 col-6">
-                                        <label for="orderDate" class="form-label">Date <span
-                                                class="text-danger">*</span></label>
-                                        <input type="date" class="form-control" id="orderDate" required>
-                                    </div>
-                                    <div class="col-md-3 col-6">
-                                        <label for="customerType" class="form-label">Customer Type</label>
-                                        <select class="form-select" id="customerType">
-                                            <option value="">Select type</option>
-                                            <option value="Retail">Retail</option>
-                                            <option value="Regular" selected>Regular</option>
-                                        </select>
-                                    </div>
-                                    <div class="col-md-3 col-6">
-                                        <label for="deliveryPlatform" class="form-label">Delivery Platform <span
-                                                class="text-danger">*</span></label>
-                                        <select class="form-select" id="deliveryPlatform" required>
-                                            <option value="">Select platform</option>
-                                            <option value="Pathao Inside">Pathao Inside</option>
-                                            <option value="Pathao Outside">Pathao Outside</option>
-                                            <option value="Steadfast Inside">Steadfast Inside</option>
-                                            <option value="Steadfast Outside">Steadfast Outside</option>
-                                            <option value="Personal Dev">Personal Dev</option>
-                                            <option value="Pathao Subcity">Pathao Subcity</option>
-                                            <option value="Steadfast Subcity">Steadfast Subcity</option>
-                                        </select>
-                                    </div>
-                                    <div class="col-md-3 col-6">
-                                        <label for="deliveryCharge" class="form-label">Delivery Charge</label>
-                                        <input type="number" class="form-control" id="deliveryCharge" placeholder="Auto" value="" readonly>
-                                    </div>
-                                    <div class="col-md-3 col-6">
-                                        <label for="salesBy" class="form-label">Sales By <span
-                                                class="text-danger">*</span></label>
-                                        <select class="form-select" id="salesBy" required>
-                                            <option value="">Select salesperson</option>
-                                            <option value="Orki">Orki</option>
-                                            <option value="Fawzia">Fawzia</option>
-                                            <option value="Samia">Samia</option>
-                                            <option value="Durba">Durba</option>
-                                            <option value="Manajir">Manajir</option>
-                                            <option value="Fuad">Fuad</option>
-                                        </select>
-                                    </div>
-                                    <div class="col-md-3 col-6">
-                                        <label for="TotalPrice" class="form-label">Total Product Price</label>
-                                        <input type="number" class="form-control" id="TotalPrice"
-                                            placeholder="Enter total price" value="0">
-                                    </div>
-                                    <div class="col-md-3 col-6">
-                                        <label for="discountedPrice" class="form-label">Discounted Price</label>
-                                        <input type="number" class="form-control" id="discountedPrice"
-                                            placeholder="Enter discounted price" value="0">
-                                    </div>
-                                    <div class="col-md-3 col-6">
-                                        <label for="payableAmount" class="form-label">Payable Amount</label>
-                                        <input type="number" class="form-control" id="payableAmount" value="0" readonly>
-                                    </div>
-                                </div>
-                            </div>
+        <header class="page-bar">
+            <div class="page-bar-inner">
+                <div class="page-id">
+                    <div class="page-mark" aria-hidden="true">SR</div>
+                    <div>
+                        <h1 class="page-title" id="sheetTitle">Sales Raw</h1>
+                        <div class="page-meta" id="sheetMeta">
+                            <span class="live-dot" id="liveDot" title="Connected"></span>
+                            <span id="liveText">Live sheet</span>
+                            <span class="meta-sep" aria-hidden="true"></span>
+                            <span id="rowCount">Loading…</span>
+                            <span class="meta-sep" aria-hidden="true"></span>
+                            <span id="colCount">15 columns</span>
+                            <span class="meta-badge" id="rangeBadge" hidden></span>
+                            <span class="meta-badge" id="headerBadge" hidden></span>
                         </div>
-
-                        <!-- Products Section -->
-                        <div class="card mb-3">
-                            <div class="card-header d-flex justify-content-between align-items-center">
-                                <span><i class="bi bi-box me-1"></i> Products</span>
-                                <button type="button" class="btn btn-outline-success btn-sm" id="btnAddProduct">
-                                    <i class="bi bi-plus-lg"></i> Add Product
-                                </button>
-                            </div>
-                            <div class="card-body p-0">
-                                <div id="productList">
-                                    <!-- Product rows added by JS -->
-                                </div>
-                            </div>
-                        </div>
-                    </form>
+                    </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="button" class="btn btn-success" id="btnSubmitOrder">
-                        <i class="bi bi-check-lg me-1"></i> Submit Order
+                <div class="page-actions">
+                    <button id="btnColumns" class="btn btn-quiet" type="button" aria-haspopup="dialog"
+                        aria-controls="columnsDialog" title="Choose visible columns">
+                        <i class="bi bi-layout-three-columns" aria-hidden="true"></i>
+                        <span class="btn-label">Columns</span>
+                        <span class="count-chip" id="columnsCount">15</span>
+                    </button>
+                    <button id="btnRefresh" class="btn btn-quiet" type="button" disabled aria-label="Refresh sheet"
+                        title="Refresh sheet">
+                        <i class="bi bi-arrow-clockwise" id="refreshIcon" aria-hidden="true"></i>
+                        <span class="btn-label">Refresh</span>
+                    </button>
+                    <button id="btnInsert" class="btn btn-primary" type="button" style="display: none;">
+                        <i class="bi bi-plus-lg" aria-hidden="true"></i>
+                        <span class="btn-label">Insert order</span>
                     </button>
                 </div>
             </div>
+        </header>
+
+        <div class="page-content">
+            <section class="table-card" id="tableCard" aria-busy="true">
+                <div class="table-toolbar">
+                    <div class="table-toolbar-left">
+                        <h2 id="ordersHeading">Orders</h2>
+                        <span class="record-count" id="recordCount" aria-live="polite">Loading…</span>
+                        <span class="hidden-notice" id="hiddenNotice">
+                            <i class="bi bi-eye-slash" aria-hidden="true"></i>
+                            <span id="hiddenText">0 hidden</span>
+                            <button type="button" id="btnShowAll">Show all</button>
+                        </span>
+                    </div>
+                    <div class="table-toolbar-right">
+                        <label class="field-inline" for="tableLength">Rows
+                            <select class="form-select" id="tableLength">
+                                <option value="10">10</option>
+                                <option value="25" selected>25</option>
+                                <option value="50">50</option>
+                                <option value="100">100</option>
+                            </select>
+                        </label>
+                        <div class="search-box" id="searchBox">
+                            <i class="bi bi-search" aria-hidden="true"></i>
+                            <input type="search" class="form-control" id="tableSearch" placeholder="Search orders, names, products…"
+                                aria-label="Search orders" autocomplete="off" spellcheck="false">
+                            <span class="search-kbd" aria-hidden="true">/</span>
+                            <button type="button" class="search-clear" id="searchClear" aria-label="Clear search">
+                                <i class="bi bi-x-lg" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Skeleton (first paint) -->
+                <div class="table-skeleton" id="tableSkeleton" aria-hidden="true">
+                    <div class="skeleton-head">
+                        <span class="sk-bar"></span><span class="sk-bar"></span><span class="sk-bar"></span>
+                        <span class="sk-bar"></span><span class="sk-bar"></span><span class="sk-bar"></span>
+                    </div>
+                    <div class="skeleton-row">
+                        <span class="sk-bar"></span><span class="sk-bar"></span><span class="sk-bar"></span>
+                        <span class="sk-bar"></span><span class="sk-bar"></span><span class="sk-bar"></span>
+                    </div>
+                    <div class="skeleton-row">
+                        <span class="sk-bar"></span><span class="sk-bar"></span><span class="sk-bar"></span>
+                        <span class="sk-bar"></span><span class="sk-bar"></span><span class="sk-bar"></span>
+                    </div>
+                    <div class="skeleton-row">
+                        <span class="sk-bar"></span><span class="sk-bar"></span><span class="sk-bar"></span>
+                        <span class="sk-bar"></span><span class="sk-bar"></span><span class="sk-bar"></span>
+                    </div>
+                    <div class="skeleton-row">
+                        <span class="sk-bar"></span><span class="sk-bar"></span><span class="sk-bar"></span>
+                        <span class="sk-bar"></span><span class="sk-bar"></span><span class="sk-bar"></span>
+                    </div>
+                    <div class="skeleton-row">
+                        <span class="sk-bar"></span><span class="sk-bar"></span><span class="sk-bar"></span>
+                        <span class="sk-bar"></span><span class="sk-bar"></span><span class="sk-bar"></span>
+                    </div>
+                    <div class="skeleton-row">
+                        <span class="sk-bar"></span><span class="sk-bar"></span><span class="sk-bar"></span>
+                        <span class="sk-bar"></span><span class="sk-bar"></span><span class="sk-bar"></span>
+                    </div>
+                </div>
+
+                <!-- Empty / error state -->
+                <div class="empty-state" id="emptyState" hidden>
+                    <div class="empty-icon" id="emptyIcon"><i class="bi bi-tag" aria-hidden="true"></i></div>
+                    <h2 id="emptyTitle">No orders yet</h2>
+                    <p id="emptyMessage">Sales Raw is empty. Insert the first order and it will appear here.</p>
+                    <div class="empty-actions" id="emptyActions"></div>
+                </div>
+
+                <!-- Table -->
+                <div id="tableWrapper" hidden>
+                    <div class="table-scroll-wrap" id="tableScrollWrap">
+                        <div class="table-scroll" id="tableScroll">
+                            <table id="dataTable" class="dataTable" aria-label="Sales Raw order rows">
+                                <thead>
+                                    <tr></tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                        <div class="scroll-hint" id="scrollHint" aria-hidden="true"></div>
+                    </div>
+                    <div class="table-footer">
+                        <div class="table-info" id="tableInfo" aria-live="polite">—</div>
+                        <nav class="table-paging" id="tablePaging" aria-label="Orders pagination"></nav>
+                    </div>
+                </div>
+            </section>
         </div>
+    </main>
+
+    <!-- Column drawer -->
+    <dialog id="columnsDialog" class="columns-dialog" aria-labelledby="columnsTitle">
+        <span class="sheet-grip" aria-hidden="true"></span>
+        <header class="columns-head">
+            <div>
+                <h2 id="columnsTitle">Columns</h2>
+                <p id="columnsSummary">15 of 15 shown</p>
+            </div>
+            <button type="button" class="icon-btn" id="columnsClose" aria-label="Close columns">
+                <i class="bi bi-x-lg" aria-hidden="true"></i>
+            </button>
+        </header>
+        <div class="columns-tools">
+            <div class="search-box">
+                <i class="bi bi-search" aria-hidden="true"></i>
+                <input type="search" class="form-control" id="columnSearch" placeholder="Filter columns…"
+                    aria-label="Filter columns" autocomplete="off" spellcheck="false">
+            </div>
+        </div>
+        <div class="columns-presets">
+            <button type="button" class="preset-btn" data-preset="all">Show all</button>
+            <button type="button" class="preset-btn" data-preset="essentials">Key columns</button>
+        </div>
+        <div class="columns-list" id="columnsList"></div>
+        <footer class="columns-foot">
+            <p id="columnsHint">Changes are saved on this device. Order ID stays pinned while shown.</p>
+            <button type="button" class="btn btn-quiet btn-sm" id="columnsReset">Reset</button>
+        </footer>
+    </dialog>
+
+    <!-- Insert Order Modal -->
+    <div class="modal fade order-modal" id="insertOrderModal" tabindex="-1" aria-labelledby="insertOrderModalLabel"
+        aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-lg-down">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <div class="order-modal-title">
+                        <div class="order-modal-mark" aria-hidden="true"><i class="bi bi-tag-fill"></i></div>
+                        <div>
+                            <h2 class="modal-title" id="insertOrderModalLabel">Insert new order</h2>
+                            <p>Writes directly to Sales Raw</p>
+                        </div>
+                    </div>
+                    <button type="button" class="icon-btn" data-bs-dismiss="modal" aria-label="Close order form">
+                        <i class="bi bi-x-lg" aria-hidden="true"></i>
+                    </button>
+                </div>
+
+                <div class="modal-body">
+                    <div class="order-success" id="orderSuccess" hidden>
+                        <div class="order-success-icon" aria-hidden="true"><i class="bi bi-check2"></i></div>
+                        <div>
+                            <strong>Order posted</strong>
+                            <p id="orderSuccessText">The form is ready for the next order.</p>
+                        </div>
+                        <button type="button" class="icon-btn" id="btnDismissSuccess" aria-label="Dismiss confirmation">
+                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                        </button>
+                    </div>
+
+                    <form id="insertOrderForm" novalidate>
+                        <div class="order-layout">
+                            <section class="order-details">
+                                <fieldset class="form-section">
+                                    <legend>Customer</legend>
+                                    <div class="paste-customer">
+                                        <label for="customerPaste" class="form-label">
+                                            Paste customer message
+                                            <span class="paste-customer-optional">Optional</span>
+                                        </label>
+                                        <textarea class="form-control" id="customerPaste" rows="2"
+                                            placeholder="Paste one customer's message — name, phone, address"
+                                            autocomplete="off" spellcheck="false"></textarea>
+                                        <div class="paste-customer-row">
+                                            <p class="paste-customer-hint">Fills name, phone and address only. Runs locally — nothing is sent.</p>
+                                            <div class="paste-customer-actions">
+                                                <button type="button" class="btn btn-sm btn-outline-primary" id="btnExtractCustomer">
+                                                    <i class="bi bi-magic" aria-hidden="true"></i>
+                                                    <span>Extract</span>
+                                                </button>
+                                                <button type="button" class="btn btn-quiet btn-sm" id="btnClearPaste">Clear</button>
+                                            </div>
+                                        </div>
+                                        <p class="paste-customer-status" id="pasteCustomerStatus" role="status" aria-live="polite" hidden></p>
+                                    </div>
+                                    <div class="form-grid">
+                                        <div class="field">
+                                            <label for="customerName" class="form-label">Customer name <span
+                                                    class="req" aria-hidden="true">*</span></label>
+                                            <input type="text" class="form-control" id="customerName"
+                                                placeholder="e.g. Nusrat Jahan" autocomplete="name" required
+                                                aria-describedby="error_customerName">
+                                            <p class="field-error" id="error_customerName" hidden>
+                                                <i class="bi bi-exclamation-circle" aria-hidden="true"></i><span></span>
+                                            </p>
+                                        </div>
+                                        <div class="field">
+                                            <label for="customerContact" class="form-label">Contact number <span
+                                                    class="req" aria-hidden="true">*</span></label>
+                                            <input type="tel" class="form-control" id="customerContact"
+                                                placeholder="01XXXXXXXXX" inputmode="tel" autocomplete="tel" required
+                                                aria-describedby="contactValidationHint">
+                                            <div class="contact-validation-hint" id="contactValidationHint"></div>
+                                        </div>
+                                        <div class="field span-2">
+                                            <label for="customerAddress" class="form-label">Delivery address <span
+                                                    class="req" aria-hidden="true">*</span></label>
+                                            <input type="text" class="form-control" id="customerAddress"
+                                                placeholder="House, road, area, city" autocomplete="street-address"
+                                                required aria-describedby="error_customerAddress">
+                                            <p class="field-error" id="error_customerAddress" hidden>
+                                                <i class="bi bi-exclamation-circle" aria-hidden="true"></i><span></span>
+                                            </p>
+                                        </div>
+                                        <div class="field">
+                                            <label for="orderDate" class="form-label">Date <span class="req"
+                                                    aria-hidden="true">*</span></label>
+                                            <input type="date" class="form-control" id="orderDate" required
+                                                aria-describedby="error_orderDate">
+                                            <p class="field-error" id="error_orderDate" hidden>
+                                                <i class="bi bi-exclamation-circle" aria-hidden="true"></i><span></span>
+                                            </p>
+                                        </div>
+                                        <div class="field">
+                                            <label for="customerType" class="form-label">Customer type</label>
+                                            <select class="form-select" id="customerType">
+                                                <option value="">Select type</option>
+                                                <option value="Retail">Retail</option>
+                                                <option value="Regular" selected>Regular</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </fieldset>
+
+                                <fieldset class="form-section">
+                                    <legend>Delivery</legend>
+                                    <div class="form-grid">
+                                        <div class="field span-2">
+                                            <label for="deliveryPlatform" class="form-label">Delivery platform <span
+                                                    class="req" aria-hidden="true">*</span></label>
+                                            <select class="form-select" id="deliveryPlatform" required
+                                                aria-describedby="error_deliveryPlatform">
+                                                <option value="">Select platform</option>
+                                                <option value="Pathao Inside">Pathao Inside</option>
+                                                <option value="Pathao Outside">Pathao Outside</option>
+                                                <option value="Steadfast Inside">Steadfast Inside</option>
+                                                <option value="Steadfast Outside">Steadfast Outside</option>
+                                                <option value="Personal Dev">Personal Dev</option>
+                                                <option value="Pathao Subcity">Pathao Subcity</option>
+                                                <option value="Steadfast Subcity">Steadfast Subcity</option>
+                                            </select>
+                                            <p class="field-error" id="error_deliveryPlatform" hidden>
+                                                <i class="bi bi-exclamation-circle" aria-hidden="true"></i><span></span>
+                                            </p>
+                                        </div>
+                                        <div class="field">
+                                            <div class="field-label-row">
+                                                <label for="deliveryCharge" class="form-label">Delivery charge</label>
+                                                <span class="auto-note">auto</span>
+                                            </div>
+                                            <input type="text" class="form-control" id="deliveryCharge"
+                                                placeholder="—" inputmode="decimal" readonly>
+                                        </div>
+                                        <div class="field">
+                                            <label for="salesBy" class="form-label">Sales by <span class="req"
+                                                    aria-hidden="true">*</span></label>
+                                            <select class="form-select" id="salesBy" required
+                                                aria-describedby="error_salesBy">
+                                                <option value="">Select salesperson</option>
+                                                <option value="Orki">Orki</option>
+                                                <option value="Fawzia">Fawzia</option>
+                                                <option value="Samia">Samia</option>
+                                                <option value="Durba">Durba</option>
+                                                <option value="Manajir">Manajir</option>
+                                                <option value="Fuad">Fuad</option>
+                                            </select>
+                                            <p class="field-error" id="error_salesBy" hidden>
+                                                <i class="bi bi-exclamation-circle" aria-hidden="true"></i><span></span>
+                                            </p>
+                                        </div>
+                                    </div>
+                                </fieldset>
+
+                                <fieldset class="form-section">
+                                    <legend>Payment</legend>
+                                    <div class="form-grid three">
+                                        <div class="field">
+                                            <div class="field-label-row">
+                                                <label for="TotalPrice" class="form-label">Product total</label>
+                                                <span class="auto-note">auto</span>
+                                            </div>
+                                            <input type="text" class="form-control" id="TotalPrice" placeholder="0"
+                                                inputmode="decimal" value="0" readonly>
+                                        </div>
+                                        <div class="field">
+                                            <label for="discountedPrice" class="form-label">Discount</label>
+                                            <input type="number" class="form-control" id="discountedPrice"
+                                                placeholder="0" inputmode="decimal" value="0">
+                                        </div>
+                                        <div class="field">
+                                            <div class="field-label-row">
+                                                <label for="payableAmount" class="form-label">Payable</label>
+                                                <span class="auto-note">auto</span>
+                                            </div>
+                                            <input type="text" class="form-control" id="payableAmount" value="0"
+                                                inputmode="decimal" readonly>
+                                        </div>
+                                    </div>
+                                </fieldset>
+                            </section>
+
+                            <section class="order-products" aria-labelledby="productsHeading">
+                                <div class="panel-head">
+                                    <div>
+                                        <h3 id="productsHeading">Products</h3>
+                                        <p>Pull lines from Inventory. Prices fill in automatically.</p>
+                                    </div>
+                                    <button type="button" class="btn btn-quiet btn-sm" id="btnAddProduct">
+                                        <i class="bi bi-plus-lg" aria-hidden="true"></i> Add product
+                                    </button>
+                                </div>
+                                <div id="productList" class="product-list"></div>
+                                <p class="product-list-note">Each product becomes its own row in Sales Raw with the same
+                                    order ID.</p>
+                            </section>
+                        </div>
+                    </form>
+                </div>
+
+                <div class="modal-footer">
+                    <div class="order-summary">
+                        <strong id="orderSummary">0 products · Payable <span class="money">৳ 0</span></strong>
+                        <span>Appends rows to the live sheet</span>
+                    </div>
+                    <div class="footer-actions">
+                        <button type="button" class="btn btn-quiet" data-bs-dismiss="modal">Cancel</button>
+                        <button type="button" class="btn btn-primary" id="btnSubmitOrder">
+                            <i class="bi bi-arrow-up-right" aria-hidden="true"></i>
+                            <span>Submit Order</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Confirm sheet (used for posting and for discarding a dirty form).
+             Kept inside the modal so Bootstrap's focus trap never fights it. -->
+        <dialog id="confirmDialog" class="confirm-dialog" aria-labelledby="confirmTitle"
+            aria-describedby="confirmMessage">
+            <div class="confirm-head">
+                <div class="confirm-icon" id="confirmIcon" aria-hidden="true"><i
+                        class="bi bi-exclamation-triangle"></i></div>
+                <div>
+                    <h2 id="confirmTitle">Discard this order?</h2>
+                    <p id="confirmMessage">Your entries will be lost.</p>
+                </div>
+            </div>
+            <div class="confirm-body" id="confirmBody"></div>
+            <div class="confirm-foot">
+                <button type="button" class="btn btn-quiet" id="confirmCancel">Keep editing</button>
+                <button type="button" class="btn btn-danger" id="confirmOk">Discard</button>
+            </div>
+        </dialog>
     </div>
 
     <!-- Scripts -->
     <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="https://cdn.datatables.net/2.1.8/js/dataTables.min.js"></script>
-    <script src="https://cdn.datatables.net/2.1.8/js/dataTables.bootstrap5.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/datatables.net@2.1.8/js/dataTables.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 
     <!-- Core Modules -->

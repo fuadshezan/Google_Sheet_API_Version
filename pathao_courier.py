@@ -2,6 +2,7 @@ import requests
 import os
 import json
 import time
+import threading
 from dotenv import load_dotenv
 
 # Load environment variables
@@ -65,6 +66,10 @@ class PathaoCourier:
         self.password = _PASSWORD
         self.token_file = _TOKEN_FILE
         self._access_token = None
+        # The client is shared by the concurrent status-update workers, so
+        # token refresh/login must be serialized. Order lookups themselves
+        # remain parallel.
+        self._auth_lock = threading.Lock()
         self._ensure_token()
 
     # ── Token Storage ────────────────────────────────────────────────────────
@@ -176,30 +181,46 @@ class PathaoCourier:
 
     # ── Main Token Logic ─────────────────────────────────────────────────────
 
-    def _ensure_token(self):
+    def _ensure_token(self, force=False, stale_token=None):
         """
         Smart token retrieval:
-          1. Cached token still valid  -> use it
-          2. Expired -> try refresh_token
+          1. Cached token still valid (unless force) -> use it
+          2. Expired or force -> try refresh_token
           3. Refresh fails -> full login
+
+        Args:
+            force: Ignore the cached expires_at and re-authenticate. Use this
+                after a 401, where Pathao can reject a token that still looks
+                unexpired locally (revoked token, changed account, wrong
+                environment, stale cached expiry).
+            stale_token: The token that produced the 401. If another worker
+                already replaced it while this caller was waiting for the
+                auth lock, there is nothing to do and the retry can reuse the
+                newer token.
         """
-        tokens = self._load_tokens()
-
-        if tokens:
-            remaining = tokens.get("expires_at", 0) - time.time()
-
-            # Still valid
-            if remaining > 60:
-                self._access_token = tokens["access_token"]
+        with self._auth_lock:
+            # Another concurrent 401 may have already refreshed the token.
+            if stale_token is not None and self._access_token and self._access_token != stale_token:
                 return
 
-            # Try refresh
-            refresh_tk = tokens.get("refresh_token")
+            tokens = self._load_tokens()
+
+            if tokens and not force:
+                remaining = tokens.get("expires_at", 0) - time.time()
+
+                # Still valid
+                if remaining > 60:
+                    self._access_token = tokens["access_token"]
+                    return
+
+            # Try refresh (also on a forced re-auth; a valid refresh token is
+            # cheaper and safer than a full password login).
+            refresh_tk = tokens.get("refresh_token") if tokens else None
             if refresh_tk and self._refresh_token(refresh_tk):
                 return
 
-        # Full login (raises PathaoAuthError on failure)
-        self._request_new_token()
+            # Full login (raises PathaoAuthError on failure)
+            self._request_new_token()
 
     # ── API Helpers ──────────────────────────────────────────────────────────
 
@@ -226,6 +247,7 @@ class PathaoCourier:
             return None
 
         url = f"{self.base_url}/aladdin/api/v1/orders/{consignment_id}"
+        token_used = self._access_token
 
         try:
             resp = requests.get(url, headers=self._headers(), timeout=_TIMEOUT)
@@ -246,18 +268,26 @@ class PathaoCourier:
                 print(f"  ERROR: Non-JSON response for {consignment_id}")
                 return None
 
-        # If 401, token might have expired mid-session -- retry once
+        # If 401, the cached token can be rejected even when expires_at says
+        # it is still valid (revoked token / changed account / stale expiry).
+        # Force a re-auth instead of reusing the same rejected token.
         if resp.status_code == 401:
             try:
-                self._ensure_token()
+                self._ensure_token(force=True, stale_token=token_used)
                 resp = requests.get(url, headers=self._headers(), timeout=_TIMEOUT)
                 if resp.status_code == 200:
                     return resp.json().get("data", resp.json())
             except (PathaoAuthError, requests.RequestException, ValueError) as e:
-                print(f"  ERROR: Retry failed for {consignment_id}: {e}")
+                print(f"  ERROR: Pathao retry failed for {consignment_id}: {e}")
                 return None
 
-        print(f"  ERROR [{resp.status_code}] for {consignment_id}: {resp.text[:200]}")
+        print(f"  ERROR [{resp.status_code}] Pathao for {consignment_id}: {resp.text[:200]}")
+        if resp.status_code == 401:
+            print(
+                "  HINT: Pathao rejected the token even after a fresh login attempt. "
+                "Check PATHAO_EMAIL / PATHAO_PASSWORD / PATHAO_CLIENT_ID / "
+                "PATHAO_CLIENT_SECRET and that the merchant account still exists."
+            )
         return None
     def get_city_list(self):
         """

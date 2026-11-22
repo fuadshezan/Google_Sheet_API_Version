@@ -500,7 +500,9 @@ async def update_statuses(user: dict = Depends(get_current_user)):
         return results
 
     # Step 3: Fetch statuses
-    status_map = fetch_statuses(df_with_consignment)
+    fetch_errors = []
+    status_map = fetch_statuses(df_with_consignment, fetch_errors)
+    results["errors"].extend(fetch_errors)
 
     # Step 4: Update Google Sheet
     if status_map:

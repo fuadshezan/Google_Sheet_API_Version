@@ -36,15 +36,19 @@ const ui = (function() {
     }
 
     function toggleSidebar() {
-        document.body.classList.toggle("sidebar-open");
+        const isOpen = document.body.classList.toggle("sidebar-open");
         const overlay = document.getElementById("sidebarOverlay");
-        if (overlay) overlay.classList.toggle("show");
+        const hamburger = document.getElementById("hamburger");
+        if (overlay) overlay.classList.toggle("show", isOpen);
+        if (hamburger) hamburger.setAttribute("aria-expanded", String(isOpen));
     }
 
     function closeSidebar() {
         document.body.classList.remove("sidebar-open");
         const overlay = document.getElementById("sidebarOverlay");
+        const hamburger = document.getElementById("hamburger");
         if (overlay) overlay.classList.remove("show");
+        if (hamburger) hamburger.setAttribute("aria-expanded", "false");
     }
 
     // ── Loading Overlay ──────────────────────────────────────────────────────
@@ -73,8 +77,11 @@ const ui = (function() {
      * Show toast notification
      * @param {string} message - Message to display
      * @param {string} type    - Toast type: success, danger, warning, info
+     * @param {object} [options]
+     * @param {string} [options.icon]      - Bootstrap icon class overriding the type default
+     * @param {string} [options.className] - Extra class on the toast element, for page-scoped styling
      */
-    function showToast(message, type = "success") {
+    function showToast(message, type = "success", options = {}) {
         const container = document.getElementById("toastContainer");
         if (!container) {
             console.error("Toast container not found");
@@ -87,19 +94,19 @@ const ui = (function() {
             warning: "bi-exclamation-circle-fill",
             info:    "bi-info-circle-fill",
         };
+        const icon = options.icon || icons[type] || icons.info;
 
         const toastEl = document.createElement("div");
-        toastEl.className = `toast align-items-center text-bg-${type} border-0`;
-        toastEl.setAttribute("role", "alert");
+        toastEl.className = `toast app-toast app-toast-${type}${options.className ? " " + options.className : ""}`;
+        toastEl.setAttribute("role", type === "danger" ? "alert" : "status");
         toastEl.innerHTML = `
-            <div class="d-flex">
-                <div class="toast-body">
-                    <i class="bi ${icons[type] || icons.info} me-2"></i>${message}
-                </div>
-                <button type="button" class="btn-close btn-close-white me-2 m-auto"
-                        data-bs-dismiss="toast"></button>
-            </div>
+            <div class="toast-icon"><i class="bi ${icon}" aria-hidden="true"></i></div>
+            <div class="toast-body"><span class="toast-message"></span></div>
+            <button type="button" class="toast-close" data-bs-dismiss="toast" aria-label="Dismiss">
+                <i class="bi bi-x-lg" aria-hidden="true"></i>
+            </button>
         `;
+        toastEl.querySelector(".toast-message").textContent = message;
         container.appendChild(toastEl);
 
         const toast = new bootstrap.Toast(toastEl, { delay: 5000 });
@@ -139,23 +146,29 @@ const ui = (function() {
      */
     function setActiveSheet(sheetName) {
         document.querySelectorAll("#sheetList .nav-link").forEach((el) => {
-            const linkText = el.querySelector("span")?.textContent || el.textContent.trim();
-            el.classList.toggle("active", linkText === sheetName);
+            const name = el.dataset.sheet || el.querySelector(".nav-label")?.textContent || el.textContent.trim();
+            const isActive = name === sheetName;
+            el.classList.toggle("active", isActive);
+            if (isActive) {
+                el.setAttribute("aria-current", "page");
+            } else {
+                el.removeAttribute("aria-current");
+            }
         });
     }
 
     // ── Sidebar Population ───────────────────────────────────────────────────
 
-    // Icon map for sidebar nav items
-    const _sheetIcons = {
-        "Sales":              "bi-cart-check",
-        "Sales Raw":          "bi-file-earmark-plus",
-        "Inventory":          "bi-box-seam",
-        "Summary Inventory":  "bi-clipboard-data",
-        "Input Inventory":    "bi-input-cursor",
-        "Expenses":           "bi-wallet2",
-        "Product Purchase":   "bi-bag-check",
-        "Information":        "bi-info-circle",
+    // Short location codes — the sidebar reads like a rack of labelled bins
+    const _sheetCodes = {
+        "Sales":              "SA",
+        "Sales Raw":          "SR",
+        "Inventory":          "IN",
+        "Summary Inventory":  "SI",
+        "Input Inventory":    "II",
+        "Expenses":           "EX",
+        "Product Purchase":   "PP",
+        "Information":        "IF",
     };
 
     /**
@@ -182,16 +195,17 @@ const ui = (function() {
         sheets.forEach((sheet) => {
             const link = document.createElement("a");
             link.className = "nav-link";
+            link.dataset.sheet = sheet.name;
             link.href = sheetUrlMap[sheet.name] || "/sheets/" + sheet.name.toLowerCase().replace(/\s+/g, '-') + ".html";
 
-            const icon = _sheetIcons[sheet.name] || "bi-file-earmark-text";
-            link.innerHTML = `<i class="bi ${icon}"></i><span>${sheet.name}</span>`;
+            const code = _sheetCodes[sheet.name] || sheet.name.slice(0, 2).toUpperCase();
+            link.innerHTML = `<span class="nav-code" aria-hidden="true">${code}</span>` +
+                `<span class="nav-label">${sheet.name}</span>`;
 
             // Badge for non-standard header rows
             if (sheet.header_row > 1) {
                 const badge = document.createElement("span");
-                badge.className = "badge bg-secondary ms-auto";
-                badge.style.fontSize = "0.65rem";
+                badge.className = "nav-meta";
                 badge.textContent = `R${sheet.header_row}`;
                 badge.title = `Header starts at row ${sheet.header_row}`;
                 link.appendChild(badge);
@@ -211,11 +225,14 @@ const ui = (function() {
             const settingsLink = document.createElement("a");
             settingsLink.className = "nav-link";
             settingsLink.href = "/settings";
-            settingsLink.innerHTML = `<i class="bi bi-gear-fill"></i><span>Settings</span>`;
+            settingsLink.dataset.sheet = "__settings";
+            settingsLink.innerHTML = `<span class="nav-code" aria-hidden="true"><i class="bi bi-gear"></i></span>` +
+                `<span class="nav-label">Settings</span>`;
 
             // Mark active if on settings page
             if (window.location.pathname === "/settings") {
                 settingsLink.classList.add("active");
+                settingsLink.setAttribute("aria-current", "page");
             }
 
             sheetList.appendChild(settingsLink);

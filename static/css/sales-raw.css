@@ -1,0 +1,14 @@
+/* ── Sales Raw — page-specific surfaces ────────────────────────────────────
+   The Picking Line: stockroom labels and a pinned identity column. The
+   reusable column drawer now lives in sheet-common.css so every sheet page
+   gets the same feature.                                                    */
+
+/* ── Columns button in the page bar ──────────────────────────────────────── */
+#btnColumns .count-chip { margin-left: 2px; }
+
+/* ── Page-specific mobile tightening ─────────────────────────────────────── */
+@media (max-width: 575.98px) {
+    #btnColumns .btn-label { display: inline; }
+    .page-actions .btn { padding: 0 10px; }
+}
+

@@ -216,6 +216,8 @@
             },
         });
 
+        columnManager.refresh(headers, dataTableInstance);
+
         // Update info
         let infoText = `${rows.length} rows, ${headers.length} columns`;
         if (config.header_row && config.header_row > 1) {
@@ -255,6 +257,10 @@
 
         ui.init();
         ui.setupUserProfile();
+        columnManager.init({
+            sheetName: SHEET_NAME,
+            keyColumns: ["Product ID", "Product Image", "Product Name", "Selling Price", "Available Stock"],
+        });
         setupNavigation();
         loadData();
 
