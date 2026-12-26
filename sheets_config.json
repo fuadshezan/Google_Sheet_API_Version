@@ -133,5 +133,13 @@
         "header_row": 1,
         "columns": "A:E",
         "visible": false
+    },
+    "Order Details": {
+        "header_row": 1,
+        "columns": "A:P",
+        "visible": false,
+        "roles": [
+            "admin"
+        ]
     }
 }

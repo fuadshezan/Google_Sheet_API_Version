@@ -1,12 +1,40 @@
 import json
 import os
 import re
+import threading
+import time
 from datetime import datetime
 
 import gspread
 from google.oauth2.service_account import Credentials
 from google.auth.exceptions import DefaultCredentialsError
 from get_credential_path import load_credentials
+
+
+class SheetsRateLimitError(ConnectionError):
+    """Raised when Google Sheets API returns HTTP 429 (quota exceeded)."""
+
+
+def _is_rate_limit_error(exc: gspread.exceptions.APIError) -> bool:
+    resp = getattr(exc, "response", None)
+    if getattr(resp, "status_code", None) == 429:
+        return True
+    msg = str(exc).lower()
+    return "429" in msg or "quota exceeded" in msg or "resource_exhausted" in msg
+
+
+def _raise_sheets_api_error(context: str, exc: gspread.exceptions.APIError):
+    if _is_rate_limit_error(exc):
+        raise SheetsRateLimitError(
+            "Google Sheets API rate limit reached (60 requests/min). "
+            "Please wait a few seconds and try again."
+        ) from exc
+    raise ConnectionError(f"{context}: {exc}") from exc
+
+
+# Cache worksheet metadata handles so gspread doesn't call fetch_sheet_metadata()
+# on every single worksheet lookup. Does not cache cell values — reads stay live.
+WORKSHEET_CACHE_TTL = 300  # seconds (5 minutes)
 
 # Regex to extract URL from =IMAGE("url", ...) or =Image("url", ...)
 _IMAGE_FORMULA_RE = re.compile(r'=\s*[Ii][Mm][Aa][Gg][Ee]\s*\(\s*"([^"]+)"', re.IGNORECASE)
@@ -135,7 +163,23 @@ class SheetsService:
                 "Make sure it is shared with the service account email."
             )
         except gspread.exceptions.APIError as e:
-            raise ConnectionError(f"Google Sheets API error: {e}")
+            _raise_sheets_api_error("Google Sheets API error", e)
+
+        self._cache_lock = threading.Lock()
+        self._worksheet_cache = {}
+        self._worksheet_names = []
+        self._worksheet_cache_ts = 0.0
+
+    def _refresh_worksheet_cache(self):
+        """Fetch all worksheet handles in a single metadata API call."""
+        try:
+            worksheets = self.spreadsheet.worksheets()
+        except gspread.exceptions.APIError as e:
+            _raise_sheets_api_error("Failed to list sheets", e)
+
+        self._worksheet_cache = {ws.title: ws for ws in worksheets}
+        self._worksheet_names = [ws.title for ws in worksheets]
+        self._worksheet_cache_ts = time.monotonic()
 
     def _get_config(self, sheet_name):
         """Get config for a sheet, with defaults."""
@@ -149,13 +193,17 @@ class SheetsService:
             "image_columns": cfg.get("image_columns", []),  # ["Product Image"]
         }
 
-    def get_sheet_names(self):
-        """Return a list of all worksheet names."""
-        try:
-            worksheets = self.spreadsheet.worksheets()
-            return [ws.title for ws in worksheets]
-        except gspread.exceptions.APIError as e:
-            raise ConnectionError(f"Failed to list sheets: {e}")
+    def get_sheet_names(self, force_refresh=False):
+        """Return a list of all worksheet names (cached for WORKSHEET_CACHE_TTL)."""
+        with self._cache_lock:
+            cache_valid = (
+                not force_refresh
+                and self._worksheet_names
+                and (time.monotonic() - self._worksheet_cache_ts) < WORKSHEET_CACHE_TTL
+            )
+            if not cache_valid:
+                self._refresh_worksheet_cache()
+            return list(self._worksheet_names)
 
     def get_sheet_data(self, sheet_name):
         """
@@ -172,17 +220,15 @@ class SheetsService:
         col_indices = _parse_column_range(cfg["columns"])
         image_col_names = cfg.get("image_columns", [])
 
-        try:
-            worksheet = self.spreadsheet.worksheet(sheet_name)
-        except gspread.exceptions.WorksheetNotFound:
-            raise KeyError(f"Worksheet '{sheet_name}' not found.")
-        except gspread.exceptions.APIError as e:
-            raise ConnectionError(f"Failed to access sheet '{sheet_name}': {e}")
+        worksheet = self.get_worksheet(sheet_name)
 
         try:
             all_values = worksheet.get_all_values()
         except gspread.exceptions.APIError as e:
-            raise ConnectionError(f"Failed to read sheet '{sheet_name}': {e}")
+            if not _is_rate_limit_error(e):
+                with self._cache_lock:
+                    self._worksheet_cache.pop(sheet_name, None)
+            _raise_sheets_api_error(f"Failed to read sheet '{sheet_name}'", e)
 
         if not all_values:
             return {"headers": [], "rows": [], "config": cfg, "image_columns": []}
@@ -310,14 +356,22 @@ class SheetsService:
             _save_config(self.config)
             print(f"  CONFIG: Deleted config for '{sheet_name}'")
 
-    def get_worksheet(self, sheet_name):
-        """Return the raw gspread worksheet object."""
-        try:
-            return self.spreadsheet.worksheet(sheet_name)
-        except gspread.exceptions.WorksheetNotFound:
-            raise KeyError(f"Worksheet '{sheet_name}' not found.")
-        except gspread.exceptions.APIError as e:
-            raise ConnectionError(f"Failed to access sheet '{sheet_name}': {e}")
+    def get_worksheet(self, sheet_name, force_refresh=False):
+        """Return the raw gspread worksheet object (cached for WORKSHEET_CACHE_TTL)."""
+        with self._cache_lock:
+            cache_valid = (
+                not force_refresh
+                and (time.monotonic() - self._worksheet_cache_ts) < WORKSHEET_CACHE_TTL
+                and sheet_name in self._worksheet_cache
+            )
+            if cache_valid:
+                return self._worksheet_cache[sheet_name]
+
+            self._refresh_worksheet_cache()
+            if sheet_name in self._worksheet_cache:
+                return self._worksheet_cache[sheet_name]
+
+        raise KeyError(f"Worksheet '{sheet_name}' not found.")
 
     # ── Authentication Methods ────────────────────────────────────────────
 

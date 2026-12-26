@@ -156,13 +156,20 @@
                 </div>
             </div>
             <div class="row g-2 align-items-end">
-                <div class="col-6 col-md-3">
+                <div class="col-6 col-md-2">
                     <label for="dateFrom" class="form-label" style="font-size:0.78rem;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:.04em;">From Date</label>
                     <input type="date" class="form-control form-control-sm" id="dateFrom">
                 </div>
-                <div class="col-6 col-md-3">
+                <div class="col-6 col-md-2">
                     <label for="dateTo" class="form-label" style="font-size:0.78rem;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:.04em;">To Date</label>
                     <input type="date" class="form-control form-control-sm" id="dateTo">
+                </div>
+                <div class="col-6 col-md-2">
+                    <label for="dateSortOrder" class="form-label" style="font-size:0.78rem;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:.04em;">Sort by Date</label>
+                    <select class="form-select form-select-sm" id="dateSortOrder" aria-label="Sort by Date">
+                        <option value="desc" selected>Descending (Newest)</option>
+                        <option value="asc">Ascending (Oldest)</option>
+                    </select>
                 </div>
                 <div class="col-auto">
                     <button id="btnApplyFilter" class="btn btn-sm btn-primary">
@@ -243,6 +250,7 @@
             const SHEET_NAME = "Sales";
             let currentDateFrom = null;
             let currentDateTo = null;
+            let currentSortOrder = "desc";
             let currentDataTable = null;
             
             // Mobile State
@@ -251,6 +259,70 @@
             const MOBILE_CARDS_CHUNK_SIZE = 20;
             let globalHeaders = [];
             let globalRows = [];
+            let savedConsignmentIds = new Set();
+
+            function parseDateTimestamp(rawValue) {
+                const str = (rawValue || "").toString().trim();
+                if (!str) return null;
+
+                // YYYY-MM-DD or YYYY/MM/DD
+                let match = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+                if (match) {
+                    const y = parseInt(match[1], 10);
+                    const m = parseInt(match[2], 10);
+                    const d = parseInt(match[3], 10);
+                    return Date.UTC(y, m - 1, d);
+                }
+
+                // M/D/YYYY (Sales sheet format) with D/M/YYYY fallback when first part > 12
+                match = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+                if (match) {
+                    let p1 = parseInt(match[1], 10);
+                    let p2 = parseInt(match[2], 10);
+                    let y = parseInt(match[3], 10);
+                    if (y < 100) y += 2000;
+                    const [m, d] = p1 > 12 ? [p2, p1] : [p1, p2];
+                    return Date.UTC(y, m - 1, d);
+                }
+
+                // D-M-YYYY
+                match = str.match(/^(\d{1,2})-(\d{1,2})-(\d{2,4})$/);
+                if (match) {
+                    let p1 = parseInt(match[1], 10);
+                    let p2 = parseInt(match[2], 10);
+                    let y = parseInt(match[3], 10);
+                    if (y < 100) y += 2000;
+                    const [d, m] = p2 > 12 ? [p2, p1] : [p1, p2];
+                    return Date.UTC(y, m - 1, d);
+                }
+
+                const parsed = Date.parse(str);
+                return Number.isNaN(parsed) ? null : parsed;
+            }
+
+            function sortRowsByDate(headers, rows, order = "desc") {
+                const dir = order === "asc" ? 1 : -1;
+                const dateIdx = headers.findIndex(h => (h || "").toLowerCase().trim() === "date");
+
+                if (dateIdx < 0) {
+                    return order === "asc" ? [...rows] : [...rows].reverse();
+                }
+
+                return rows
+                    .map((row, index) => ({
+                        row,
+                        index,
+                        ts: parseDateTimestamp(row[dateIdx]),
+                    }))
+                    .sort((a, b) => {
+                        if (a.ts === null && b.ts === null) return (a.index - b.index) * dir;
+                        if (a.ts === null) return 1;
+                        if (b.ts === null) return -1;
+                        if (a.ts !== b.ts) return (a.ts - b.ts) * dir;
+                        return (a.index - b.index) * dir;
+                    })
+                    .map(item => item.row);
+            }
 
             console.log("[SALES-INLINE] Script loaded");
 
@@ -269,8 +341,12 @@ function renderTable(headers, rows, preservePage = false) {
     console.log("[SALES-INLINE] Rendering table with", rows.length, "rows");
 
     let currentPage = 0;
+    let currentSearch = "";
+    let currentPageLength = 25;
     if (preservePage && currentDataTable) {
         currentPage = currentDataTable.page();
+        currentSearch = currentDataTable.search() || "";
+        currentPageLength = currentDataTable.page.len() || 25;
     }
 
     if (currentDataTable) {
@@ -335,7 +411,7 @@ function renderTable(headers, rows, preservePage = false) {
     thead.appendChild(headerRow);
 
     // Body
-    const displayRows = [...rows].reverse();
+    const displayRows = sortRowsByDate(headers, rows, currentSortOrder);
     displayRows.forEach((row, rowIndex) => {
         const tr = document.createElement("tr");
         tr.style.verticalAlign = "middle";
@@ -358,6 +434,8 @@ function renderTable(headers, rows, preservePage = false) {
             if (colIdx === statusIdx) {
                 const statusStyle = getStatusStyle(val);
                 td.innerHTML = `<span class="badge" style="${statusStyle} border-radius: 12px; font-size: 10px; font-weight: 500; padding: 6px 12px;">${val || '-'}</span>`;
+            } else if (colIdx === consignmentIdIdx) {
+                td.innerHTML = renderConsignmentBadge(val);
             } else if (hLower === "order id") {
                 td.innerHTML = `<span style="font-size: 10px; font-weight: 600; color: #1e293b;">${val || '-'}</span>`;
             } else if (hLower === "customer name") {
@@ -382,13 +460,16 @@ function renderTable(headers, rows, preservePage = false) {
         `;
         const orderId = orderIdIdx >= 0 ? row[orderIdIdx] : null;
         const consignmentId = consignmentIdIdx >= 0 ? row[consignmentIdIdx] : null;
-        if (consignmentId && consignmentId.trim() !== "") {
+        const cleanCid = consignmentId ? consignmentId.trim() : "";
+        if (cleanCid !== "") {
             const updateBtn = document.createElement("button");
             updateBtn.className = "btn btn-sm btn-outline-primary";
             updateBtn.innerHTML = '<i class="bi bi-arrow-repeat"></i>';
-            updateBtn.title = "Update Status";
+            updateBtn.title = savedConsignmentIds.has(cleanCid)
+                ? "Update Status"
+                : "Fetch status & save to Order Details";
             updateBtn.style.borderRadius = "8px";
-            updateBtn.onclick = () => updateSingleStatus(orderId);
+            updateBtn.onclick = () => updateSingleStatus(orderId, updateBtn);
             actionsTd.querySelector(".d-flex").appendChild(updateBtn);
         }
         
@@ -403,7 +484,7 @@ function renderTable(headers, rows, preservePage = false) {
     document.getElementById("tableWrapper").style.cssText = "background: #fff; border-radius: 16px; padding: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.03); border: 1px solid #f1f5f9; margin-top: 16px;";
 
     currentDataTable = new DataTable("#dataTable", {
-        pageLength: 25,
+        pageLength: preservePage ? currentPageLength : 25,
         lengthMenu: [10, 25, 50, 100],
         order: [],
         scrollX: true,
@@ -415,8 +496,15 @@ function renderTable(headers, rows, preservePage = false) {
         defaultHidden: defaultHiddenColumns,
     });
 
-    if (preservePage && currentPage > 0) {
-        currentDataTable.page(currentPage).draw('page');
+    if (preservePage) {
+        if (currentSearch) {
+            currentDataTable.search(currentSearch).draw(false);
+        }
+        if (currentPage > 0) {
+            const pageInfo = currentDataTable.page.info();
+            const safePage = Math.min(currentPage, Math.max(0, pageInfo.pages - 1));
+            currentDataTable.page(safePage).draw('page');
+        }
     }
 
     document.getElementById("sheetInfo").textContent = `${rows.length} rows, ${visibleHeaders.length} columns`;
@@ -457,6 +545,17 @@ function getStatusStyle(status) {
     return "background-color: #f1f5f9; color: #64748b;";
 }
 
+function renderConsignmentBadge(val) {
+    const clean = (val || "").toString().trim();
+    if (!clean) {
+        return '<span style="font-size: 10px; font-weight: 500; color: #475569;">-</span>';
+    }
+    if (savedConsignmentIds.has(clean)) {
+        return `<span class="badge" style="background-color: #dcfce7; color: #15803d; border: 1px solid #86efac; border-radius: 8px; font-size: 10px; font-weight: 600; padding: 5px 8px;" title="Saved in Order Details">${clean}</span>`;
+    }
+    return `<span style="font-size: 10px; font-weight: 500; color: #475569;">${clean}</span>`;
+}
+
 // Function that renders the chunks of mobileCards
 function renderMobileCardsChunk() {
     const mobileCards = document.getElementById("mobileCards");
@@ -467,7 +566,7 @@ function renderMobileCardsChunk() {
         
         let updateBtnHtml = "";
         if (cardData.consignmentId && cardData.consignmentId.trim() !== "") {
-            updateBtnHtml = `<button class="btn btn-sm btn-outline-primary" onclick="updateSingleStatus('${cardData.orderId}')" style="border-radius: 8px; font-weight: 500; font-size: 0.8rem; padding: 5px 12px;"><i class="bi bi-arrow-repeat"></i> Update</button>`;
+            updateBtnHtml = `<button class="btn btn-sm btn-outline-primary" onclick="updateSingleStatus('${cardData.orderId}', this)" style="border-radius: 8px; font-weight: 500; font-size: 0.8rem; padding: 5px 12px;"><i class="bi bi-arrow-repeat"></i> Update</button>`;
         }
 
         const initials = getInitials(cardData.customer);
@@ -508,6 +607,12 @@ function renderMobileCardsChunk() {
                     <span class="text-muted" style="font-size: 0.85rem; font-weight: 500;">Date</span>
                     <span style="font-size: 0.9rem; font-weight: 600; color: #334155;">${cardData.date || '-'}</span>
                 </div>
+
+                ${cardData.consignmentId && cardData.consignmentId.trim() !== "" ? `
+                <div class="d-flex justify-content-between align-items-center">
+                    <span class="text-muted" style="font-size: 0.85rem; font-weight: 500;">Consignment</span>
+                    ${renderConsignmentBadge(cardData.consignmentId)}
+                </div>` : ''}
             </div>
             
             <!-- Footer Actions -->
@@ -555,10 +660,12 @@ function renderMobileCards(headers, rows, preservePage = false) {
     window.currentOrderRows = [];
     mobileAllCardsData = [];
 
-    rows.forEach((row, rowIndex) => {
+    const sortedRows = sortRowsByDate(headers, rows, currentSortOrder);
+    sortedRows.forEach((row, rowIndex) => {
         const orderId = orderIdIdx >= 0 ? (row[orderIdIdx]||"").toString() : "#-";
         const status = statusIdx >= 0 ? (row[statusIdx]||"").toString() : "Unknown";
         const customer = customerIdx >= 0 ? (row[customerIdx]||"").toString() : "Unknown";
+        const consignmentId = consignmentIdIdx >= 0 ? (row[consignmentIdIdx]||"").toString() : "";
         
         let phone = "-";
         if (phoneIdx >= 0 && row[phoneIdx]) phone = row[phoneIdx].toString();
@@ -567,13 +674,13 @@ function renderMobileCards(headers, rows, preservePage = false) {
         if (searchTerm) {
             const match = orderId.toLowerCase().includes(searchTerm) || 
                           customer.toLowerCase().includes(searchTerm) || 
-                          phone.toLowerCase().includes(searchTerm);
+                          phone.toLowerCase().includes(searchTerm) ||
+                          consignmentId.toLowerCase().includes(searchTerm);
             if (!match) return;
         }
 
         const amount = amountIdx >= 0 ? row[amountIdx] : "-";
         const date = dateIdx >= 0 ? row[dateIdx] : "-";
-        const consignmentId = consignmentIdIdx >= 0 ? row[consignmentIdIdx] : null;
 
         let detailsHtml = '<table class="table table-sm table-bordered"><tbody>';
         headers.forEach((h, i) => {
@@ -592,8 +699,6 @@ function renderMobileCards(headers, rows, preservePage = false) {
         });
     });
     
-    // Reverse it to show newest on top
-    mobileAllCardsData.reverse();
     mobileCardsVisibleCount = 0;
     
     renderMobileCardsChunk();
@@ -621,6 +726,7 @@ function renderData(headers, rows, preservePage = false) {
 
             function updateFilterInfo() {
                 const filterInfoEl = document.getElementById("filterInfo");
+                const sortLabel = currentSortOrder === "asc" ? "Oldest first (Asc)" : "Newest first (Desc)";
                 if (currentDateFrom || currentDateTo) {
                     let text = "Filter: ";
                     if (currentDateFrom && currentDateTo) {
@@ -630,35 +736,88 @@ function renderData(headers, rows, preservePage = false) {
                     } else if (currentDateTo) {
                         text += `Until ${currentDateTo}`;
                     }
+                    text += ` · ${sortLabel}`;
                     filterInfoEl.textContent = text;
                     filterInfoEl.classList.remove("text-muted");
                     filterInfoEl.classList.add("text-primary", "fw-semibold");
+                } else if (currentSortOrder === "asc") {
+                    filterInfoEl.textContent = `Sort: ${sortLabel}`;
+                    filterInfoEl.classList.remove("text-muted");
+                    filterInfoEl.classList.add("text-primary", "fw-semibold");
                 } else {
-                    filterInfoEl.textContent = "No filter applied";
+                    filterInfoEl.textContent = `No filter applied · ${sortLabel}`;
                     filterInfoEl.classList.remove("text-primary", "fw-semibold");
                     filterInfoEl.classList.add("text-muted");
                 }
             }
 
-            window.updateSingleStatus = function(orderId) {
+            function applySingleStatusUpdateLocally(orderId, result) {
+                const orderIdIdx = globalHeaders.findIndex(h => (h || "").toLowerCase().trim() === "order id");
+                const statusIdx = globalHeaders.findIndex(h => (h || "").toLowerCase().trim() === "status");
+                if (orderIdIdx < 0) return false;
+
+                if (
+                    result.consignment_id &&
+                    ["inserted", "updated", "unchanged"].includes(result.pathao_details_sync)
+                ) {
+                    savedConsignmentIds.add(String(result.consignment_id).trim());
+                }
+
+                let updated = false;
+                for (let i = 0; i < globalRows.length; i++) {
+                    if (globalRows[i][orderIdIdx] === orderId) {
+                        if (statusIdx >= 0 && result.status !== undefined) {
+                            globalRows[i][statusIdx] = result.status;
+                        }
+                        updated = true;
+                        break;
+                    }
+                }
+                return updated;
+            }
+
+            window.updateSingleStatus = async function(orderId, btnEl = null) {
                 console.log("[SALES-INLINE] Updating status for:", orderId);
                 const token = localStorage.getItem('auth_token');
+                const originalHTML = btnEl ? btnEl.innerHTML : null;
 
-                fetch(`/api/update-status/${encodeURIComponent(orderId)}`, {
-                    method: 'POST',
-                    headers: { 'Authorization': 'Bearer ' + token }
-                })
-                .then(response => {
-                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                    return response.json();
-                })
-                .then(result => {
-                    ui.showToast(`Status updated for ${orderId}: ${result.status}`, "success");
-                    setTimeout(() => loadSalesData(true), 500);
-                })
-                .catch(err => {
+                if (btnEl) {
+                    btnEl.disabled = true;
+                    btnEl.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+                }
+
+                try {
+                    const response = await fetch(`/api/update-status/${encodeURIComponent(orderId)}`, {
+                        method: 'POST',
+                        headers: { 'Authorization': 'Bearer ' + token }
+                    });
+                    if (!response.ok) {
+                        const errData = await response.json().catch(() => ({}));
+                        throw new Error(errData.detail || `HTTP ${response.status}`);
+                    }
+                    const result = await response.json();
+
+                    const syncNote = result.pathao_details_sync && result.pathao_details_sync !== "error"
+                        ? ` (Order Details: ${result.pathao_details_sync})`
+                        : "";
+                    ui.showToast(`Status updated for ${orderId}: ${result.status}${syncNote}`, "success");
+                    if (result.pathao_details_sync === "error") {
+                        ui.showToast(`Order Details sync failed: ${result.pathao_details_error || "unknown error"}`, "warning");
+                    }
+
+                    // Update row in-place instead of reloading all 3 sheets from Google Sheets
+                    if (applySingleStatusUpdateLocally(orderId, result)) {
+                        renderData(globalHeaders, globalRows, true);
+                    } else {
+                        loadSalesData(true);
+                    }
+                } catch (err) {
                     ui.showToast(`Failed to update status: ${err.message}`, "danger");
-                });
+                    if (btnEl) {
+                        btnEl.disabled = false;
+                        btnEl.innerHTML = originalHTML;
+                    }
+                }
             }
 
             async function updateStatuses() {
@@ -673,8 +832,12 @@ function renderData(headers, rows, preservePage = false) {
                 try {
                     const result = await api.updateStatuses();
 
+                    const pd = result.pathao_details;
+                    const pdNote = pd && (pd.inserted || pd.updated || pd.unchanged)
+                        ? ` Order Details: ${pd.inserted} inserted, ${pd.updated} updated, ${pd.unchanged} unchanged.`
+                        : "";
                     ui.showToast(
-                        `Status update complete! ${result.updated} of ${result.with_consignment} orders updated.`,
+                        `Status update complete! ${result.updated} of ${result.with_consignment} orders updated.${pdNote}`,
                         "success"
                     );
 
@@ -731,8 +894,11 @@ function renderData(headers, rows, preservePage = false) {
                 fetch(url, {
                     headers: { 'Authorization': 'Bearer ' + token }
                 })
-                .then(response => {
-                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                .then(async response => {
+                    if (!response.ok) {
+                        const errData = await response.json().catch(() => ({}));
+                        throw new Error(errData.detail || `HTTP ${response.status}`);
+                    }
                     return response.json();
                 })
                 .then(data => {
@@ -753,6 +919,11 @@ function renderData(headers, rows, preservePage = false) {
 
                     globalHeaders = data.headers;
                     globalRows = data.rows;
+                    savedConsignmentIds = new Set(
+                        (data.saved_consignment_ids || [])
+                            .map(id => String(id).trim())
+                            .filter(Boolean)
+                    );
                     renderData(data.headers, data.rows, preservePage);
                     ui.hideLoading();
                 })
@@ -788,7 +959,16 @@ function renderData(headers, rows, preservePage = false) {
                 document.getElementById("btnApplyFilter").addEventListener("click", () => {
                     currentDateFrom = document.getElementById("dateFrom").value || null;
                     currentDateTo   = document.getElementById("dateTo").value || null;
+                    currentSortOrder = document.getElementById("dateSortOrder").value || "desc";
                     loadSalesData();
+                });
+                document.getElementById("dateSortOrder").addEventListener("change", (e) => {
+                    currentSortOrder = e.target.value || "desc";
+                    if (globalHeaders.length > 0 && globalRows.length > 0) {
+                        renderData(globalHeaders, globalRows, false);
+                    } else {
+                        updateFilterInfo();
+                    }
                 });
                 // Re-render on breakpoint crossing only (debounced), client-side —
                 // a full network refetch on every resize meant phone rotation
@@ -811,8 +991,10 @@ function renderData(headers, rows, preservePage = false) {
                 document.getElementById("btnClearFilter").addEventListener("click", () => {
                     document.getElementById("dateFrom").value = "";
                     document.getElementById("dateTo").value   = "";
+                    document.getElementById("dateSortOrder").value = "desc";
                     currentDateFrom = null;
                     currentDateTo   = null;
+                    currentSortOrder = "desc";
                     loadSalesData();
                 });
 

@@ -9,6 +9,11 @@ from google.oauth2.service_account import Credentials
 from google.auth.exceptions import DefaultCredentialsError
 import pandas as pd
 from pathao_courier import PathaoCourier, PathaoAuthError
+from pathao_order_details import (
+    ORDER_DETAILS_SHEET_NAME,
+    extract_pathao_order_details,
+    upsert_pathao_order_details,
+)
 from steadfast_courier import SteadfastCourier
 
 # Courier calls are I/O-bound, so a small bounded pool removes the
@@ -126,7 +131,7 @@ def _detect_platform(delivery_platform):
     return None
 
 
-def fetch_statuses(df, errors_out=None):
+def fetch_statuses(df, errors_out=None, pathao_orders_out=None):
     """
     For each row with a Consignment ID, detect the courier from
     'Delivery Platform' and call the right API.
@@ -143,6 +148,9 @@ def fetch_statuses(df, errors_out=None):
     Args:
         errors_out: Optional list. When provided, fetch/init failures are
             appended to it so the API can surface them to the UI.
+        pathao_orders_out: Optional list. When provided, sanitized Pathao
+            order detail dicts are appended for syncing to the
+            "Order Details" worksheet.
 
     Returns a dict: { Order ID : new_status }
     """
@@ -188,10 +196,10 @@ def fetch_statuses(df, errors_out=None):
         if courier == "pathao":
             client = get_pathao()
             if client == "FAILED":
-                return order_id, consignment_id, "Pathao", None, None, True
+                return order_id, consignment_id, "Pathao", None, None, True, None
             order_info = client.get_order_info(consignment_id)
             if order_info and "order_status" in order_info:
-                return order_id, consignment_id, "Pathao", order_info["order_status"], None, False
+                return order_id, consignment_id, "Pathao", order_info["order_status"], None, False, order_info
             return (
                 order_id,
                 consignment_id,
@@ -199,14 +207,15 @@ def fetch_statuses(df, errors_out=None):
                 None,
                 f"Pathao fetch failed: {order_id} ({consignment_id})",
                 False,
+                None,
             )
 
         client = get_steadfast()
         if client == "FAILED":
-            return order_id, consignment_id, "Steadfast", None, None, True
+            return order_id, consignment_id, "Steadfast", None, None, True, None
         order_info = client.get_order_by_consignment(consignment_id)
         if order_info and "delivery_status" in order_info:
-            return order_id, consignment_id, "Steadfast", order_info["delivery_status"], None, False
+            return order_id, consignment_id, "Steadfast", order_info["delivery_status"], None, False, None
         return (
             order_id,
             consignment_id,
@@ -214,6 +223,7 @@ def fetch_statuses(df, errors_out=None):
             None,
             f"Steadfast fetch failed: {order_id} ({consignment_id})",
             False,
+            None,
         )
 
     tasks = []
@@ -245,17 +255,21 @@ def fetch_statuses(df, errors_out=None):
         for future in as_completed(future_to_task):
             task = future_to_task[future]
             try:
-                order_id, consignment_id, provider, new_status, error, skipped = future.result()
+                order_id, consignment_id, provider, new_status, error, skipped, pathao_info = future.result()
             except Exception as e:
                 order_id, consignment_id, courier = task
                 provider = "Pathao" if courier == "pathao" else "Steadfast"
-                new_status, skipped = None, False
+                new_status, skipped, pathao_info = None, False, None
                 error = f"{provider} fetch failed: {order_id} ({consignment_id}): {e}"
 
             if skipped:
                 print(f"  {order_id} | {provider} | {consignment_id} -> Skipped ({provider} unavailable)")
             elif new_status is not None:
                 status_map[order_id] = new_status
+                if pathao_orders_out is not None and pathao_info is not None:
+                    pathao_orders_out.append(
+                        extract_pathao_order_details(pathao_info, fallback_consignment_id=consignment_id)
+                    )
                 print(f"  {order_id} | {provider} | {consignment_id} -> {new_status}")
             else:
                 print(f"  {order_id} | {provider} | {consignment_id} -> Failed to fetch")
@@ -353,7 +367,8 @@ def run():
 
     # Step 3
     print("=== Step 3: Fetching statuses (auto-detect Pathao / Steadfast) ===")
-    status_map = fetch_statuses(df_with_consignment)
+    pathao_orders = []
+    status_map = fetch_statuses(df_with_consignment, pathao_orders_out=pathao_orders)
     print()
 
     # Step 4
@@ -362,6 +377,20 @@ def run():
         update_sheet_statuses(sheet, df, status_map)
     else:
         print("=== Step 4: Skipped (no statuses fetched) ===")
+
+    # Step 5: Sync Order Details
+    if pathao_orders:
+        print(f"\n=== Step 5: Syncing '{ORDER_DETAILS_SHEET_NAME}' ===")
+        try:
+            order_details_ws = sheet.spreadsheet.worksheet(ORDER_DETAILS_SHEET_NAME)
+            summary = upsert_pathao_order_details(order_details_ws, pathao_orders)
+            print(
+                f"  Inserted: {summary['inserted']}, "
+                f"Updated: {summary['updated']}, "
+                f"Unchanged: {summary['unchanged']}"
+            )
+        except Exception as e:
+            print(f"  ERROR: Failed to sync '{ORDER_DETAILS_SHEET_NAME}': {e}")
 
     print("\nDone!")
 

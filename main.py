@@ -12,8 +12,14 @@ from fastapi.staticfiles import StaticFiles
 from typing import List
 from pydantic import BaseModel, Field, ConfigDict
 
-from sheets_service import SheetsService
+from sheets_service import SheetsService, SheetsRateLimitError, _is_rate_limit_error
 from auth_service import create_access_token, verify_access_token
+from pathao_order_details import (
+    ORDER_DETAILS_SHEET_NAME,
+    get_saved_pathao_order_ids,
+    upsert_pathao_order_details,
+    upsert_single_pathao_order,
+)
 
 # ── Globals ──────────────────────────────────────────────────────────────────
 
@@ -309,6 +315,8 @@ async def list_sheets(user: dict = Depends(get_current_user)):
                 "columns": cfg.get("columns"),
             })
         return {"sheets": sheet_list}
+    except SheetsRateLimitError as e:
+        raise HTTPException(status_code=429, detail=str(e))
     except ConnectionError as e:
         raise HTTPException(status_code=502, detail=str(e))
 
@@ -440,6 +448,16 @@ async def get_sheet(
                             r.append(phone)
             except Exception as e:
                 print(f"Error merging Sales Raw contacts for Sales sheet: {e}")
+
+            # Return consignment IDs already present in "Order Details" so the
+            # frontend can highlight matching Consignment IDs in green.
+            saved_order_ids = set()
+            try:
+                order_details_ws = sheets.get_worksheet(ORDER_DETAILS_SHEET_NAME)
+                saved_order_ids = get_saved_pathao_order_ids(order_details_ws)
+            except Exception as e:
+                print(f"Error reading '{ORDER_DETAILS_SHEET_NAME}' for Sales highlight: {e}")
+            data["saved_consignment_ids"] = sorted(saved_order_ids)
         
         data["headers"] = filtered_headers
         data["rows"] = filtered_rows
@@ -447,6 +465,8 @@ async def get_sheet(
     except KeyError as e:
         print(f"  ERROR: Sheet '{sheet_name}' not found: {e}")
         raise HTTPException(status_code=404, detail=str(e))
+    except SheetsRateLimitError as e:
+        raise HTTPException(status_code=429, detail=str(e))
     except ConnectionError as e:
         raise HTTPException(status_code=502, detail=str(e))
 
@@ -477,12 +497,19 @@ async def update_statuses(user: dict = Depends(get_current_user)):
         "updated": 0,
         "details": [],
         "errors": [],
+        "pathao_details": {
+            "inserted": 0,
+            "updated": 0,
+            "unchanged": 0,
+        },
     }
 
     # Step 1: Read Sales sheet
     try:
         sheet_data = sheets.get_sheet_data("Sales")
         worksheet = sheets.get_worksheet("Sales")
+    except SheetsRateLimitError as e:
+        raise HTTPException(status_code=429, detail=str(e))
     except (KeyError, ConnectionError) as e:
         raise HTTPException(status_code=502, detail=f"Could not read Sales sheet: {e}")
 
@@ -499,12 +526,17 @@ async def update_statuses(user: dict = Depends(get_current_user)):
     if df_with_consignment.empty:
         return results
 
-    # Step 3: Fetch statuses
+    # Step 3: Fetch statuses (and collect Pathao order details)
     fetch_errors = []
-    status_map = fetch_statuses(df_with_consignment, fetch_errors)
+    pathao_orders = []
+    status_map = fetch_statuses(
+        df_with_consignment,
+        fetch_errors,
+        pathao_orders_out=pathao_orders,
+    )
     results["errors"].extend(fetch_errors)
 
-    # Step 4: Update Google Sheet
+    # Step 4: Update Google Sheet (Sales)
     if status_map:
         try:
             # Use the config-aware header row for Sales
@@ -536,6 +568,20 @@ async def update_statuses(user: dict = Depends(get_current_user)):
         except ValueError as e:
             results["errors"].append(f"Column not found: {e}")
 
+    # Step 5: Batch-sync Order Details
+    if pathao_orders:
+        try:
+            order_details_ws = sheets.get_worksheet(ORDER_DETAILS_SHEET_NAME)
+            sync_summary = upsert_pathao_order_details(order_details_ws, pathao_orders)
+            results["pathao_details"] = {
+                "inserted": sync_summary["inserted"],
+                "updated": sync_summary["updated"],
+                "unchanged": sync_summary["unchanged"],
+            }
+        except Exception as e:
+            print(f"  ERROR: Failed to sync '{ORDER_DETAILS_SHEET_NAME}': {e}")
+            results["errors"].append(f"{ORDER_DETAILS_SHEET_NAME} sync failed: {e}")
+
     return results
 
 
@@ -555,6 +601,8 @@ async def update_single_status(order_id: str, user: dict = Depends(get_current_u
     try:
         sheet_data = sheets.get_sheet_data("Sales")
         worksheet = sheets.get_worksheet("Sales")
+    except SheetsRateLimitError as e:
+        raise HTTPException(status_code=429, detail=str(e))
     except (KeyError, ConnectionError) as e:
         raise HTTPException(status_code=502, detail=f"Could not read Sales sheet: {e}")
     
@@ -592,7 +640,8 @@ async def update_single_status(order_id: str, user: dict = Depends(get_current_u
     
     # Detect platform and fetch status
     platform = _detect_platform(delivery_platform)
-    
+    pathao_order_info = None
+
     if platform == "pathao":
         from pathao_courier import PathaoCourier, PathaoAuthError
         try:
@@ -600,7 +649,10 @@ async def update_single_status(order_id: str, user: dict = Depends(get_current_u
             order_info = pathao.get_order_info(consignment_id)
             if not order_info or "order_status" not in order_info:
                 raise HTTPException(status_code=502, detail=f"Pathao API returned no status for {consignment_id}")
+            pathao_order_info = order_info
             new_status = order_info["order_status"]
+        except HTTPException:
+            raise
         except PathaoAuthError as e:
             raise HTTPException(status_code=502, detail=f"Pathao authentication failed: {e}")
         except Exception as e:
@@ -622,11 +674,13 @@ async def update_single_status(order_id: str, user: dict = Depends(get_current_u
             else:
                 new_status = order_info["delivery_status"]
             # new_status= "Return" if order_info["delivery_status"].lower() == "cancelled" else order_info["delivery_status"]
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"Failed to fetch from Steadfast: {e}")
     else:
         raise HTTPException(status_code=400, detail=f"Unknown platform '{delivery_platform}' for Consignment ID: {consignment_id}")
-    
+
     # Update the cell in Google Sheet
     try:
         # Column numbers are 1-based
@@ -636,20 +690,47 @@ async def update_single_status(order_id: str, user: dict = Depends(get_current_u
         elif ("Outside" in delivery_platform or "Subcity" in delivery_platform) and new_status.lower() == "return":
             new_status = "Return Outside"
 
-            
         status_col = status_idx + 1
         worksheet.update_cell(row_number, status_col, new_status)
-        
-        return {
-            "success": True,
-            "order_id": order_id,
-            "consignment_id": consignment_id,
-            "status": new_status,
-            "row": row_number,
-            "platform": platform
-        }
     except gspread.exceptions.APIError as e:
+        if _is_rate_limit_error(e):
+            raise HTTPException(
+                status_code=429,
+                detail="Google Sheets API rate limit reached (60 requests/min). Please wait a few seconds and try again.",
+            )
         raise HTTPException(status_code=502, detail=f"Google Sheets update failed: {e}")
+
+    # Sync full Pathao order details to "Order Details" (non-blocking for Sales update)
+    pathao_details_sync = None
+    pathao_details_error = None
+    if platform == "pathao" and pathao_order_info:
+        try:
+            order_details_ws = sheets.get_worksheet(ORDER_DETAILS_SHEET_NAME)
+            sync_res = upsert_single_pathao_order(
+                order_details_ws,
+                pathao_order_info,
+                fallback_consignment_id=consignment_id,
+            )
+            pathao_details_sync = sync_res["action"]
+        except Exception as e:
+            print(f"  ERROR: Failed to sync '{ORDER_DETAILS_SHEET_NAME}' for {consignment_id}: {e}")
+            pathao_details_sync = "error"
+            pathao_details_error = str(e)
+
+    response = {
+        "success": True,
+        "order_id": order_id,
+        "consignment_id": consignment_id,
+        "status": new_status,
+        "row": row_number,
+        "platform": platform,
+    }
+    if pathao_details_sync is not None:
+        response["pathao_details_sync"] = pathao_details_sync
+    if pathao_details_error is not None:
+        response["pathao_details_error"] = pathao_details_error
+
+    return response
 
 
 # ── Sales Raw Insert Endpoints ───────────────────────────────────────────────
