@@ -8,6 +8,8 @@
     const SHEET_NAME = "Sales Raw";
     const DEFAULT_PAGE_LENGTH = 25;
     const COLUMN_STORAGE_KEY = "aesthetico:sales-raw:hidden-columns:v1";
+    const SALES_BY_STORAGE_KEY = "aesthetico:sales-raw:sales-by:v1";
+    const DEFAULT_SALES_BY = ["Orki", "Fawzia", "Samia", "Durba", "Manajir", "Fuad"];
     const DEFAULT_COLUMNS_HINT = "Changes are saved on this device. Order ID stays pinned while shown.";
 
     const HTML_ESCAPES = {
@@ -49,6 +51,8 @@
     let currentRows = [];
     let currentConfig = {};
     let hiddenColumnNames = new Set();
+    let salesByList = [...DEFAULT_SALES_BY];
+    let editingSalesByIndex = -1;
     let currentSearch = "";
     let currentPageLength = DEFAULT_PAGE_LENGTH;
     let columnsHintTimer = null;
@@ -282,6 +286,251 @@
             }
         } catch (error) {
             console.warn("[Sales Raw] Could not save columns.", error);
+        }
+    }
+
+    // ── Sales-by list persistence & editor ───────────────────────────────────
+
+    function normalizeSalespersonName(value) {
+        return String(value === null || value === undefined ? "" : value)
+            .trim()
+            .replace(/\s+/g, " ");
+    }
+
+    function loadSalesByList() {
+        try {
+            const raw = window.localStorage.getItem(SALES_BY_STORAGE_KEY);
+            if (raw === null) {
+                salesByList = [...DEFAULT_SALES_BY];
+                return;
+            }
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+                const seen = new Set();
+                const cleaned = [];
+                parsed.forEach((item) => {
+                    if (typeof item !== "string") return;
+                    const name = normalizeSalespersonName(item);
+                    const key = name.toLowerCase();
+                    if (!name || seen.has(key)) return;
+                    seen.add(key);
+                    cleaned.push(name);
+                });
+                salesByList = cleaned;
+                return;
+            }
+        } catch (error) {
+            console.warn("[Sales Raw] Could not read saved salespeople.", error);
+        }
+        salesByList = [...DEFAULT_SALES_BY];
+    }
+
+    function saveSalesByList() {
+        try {
+            window.localStorage.setItem(SALES_BY_STORAGE_KEY, JSON.stringify(salesByList));
+        } catch (error) {
+            console.warn("[Sales Raw] Could not save salespeople.", error);
+        }
+    }
+
+    function setSalesByManagerError(message) {
+        const errorEl = document.getElementById("salesByManagerError");
+        if (!errorEl) return;
+        errorEl.hidden = false;
+        const label = errorEl.querySelector("span");
+        if (label) label.textContent = message;
+    }
+
+    function clearSalesByManagerError() {
+        const errorEl = document.getElementById("salesByManagerError");
+        if (!errorEl) return;
+        errorEl.hidden = true;
+        const label = errorEl.querySelector("span");
+        if (label) label.textContent = "";
+    }
+
+    function renderSalesBySelect(preferredValue) {
+        const selectEl = document.getElementById("salesBy");
+        if (!selectEl) return;
+        const targetValue = preferredValue !== undefined ? preferredValue : selectEl.value;
+
+        selectEl.innerHTML = "";
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "Select salesperson";
+        selectEl.appendChild(placeholder);
+
+        salesByList.forEach((name) => {
+            const option = document.createElement("option");
+            option.value = name;
+            option.textContent = name;
+            selectEl.appendChild(option);
+        });
+
+        selectEl.value = targetValue && salesByList.includes(targetValue) ? targetValue : "";
+    }
+
+    function renderSalesByManager() {
+        const countEl = document.getElementById("salesByCount");
+        if (countEl) countEl.textContent = String(salesByList.length);
+
+        const listEl = document.getElementById("salesByList");
+        if (!listEl) return;
+
+        if (!salesByList.length) {
+            listEl.innerHTML = '<li class="salesperson-empty">No salespeople saved yet. Add a name above.</li>';
+            return;
+        }
+
+        listEl.innerHTML = salesByList.map((name, index) => {
+            const safe = escapeHtml(name);
+            if (index === editingSalesByIndex) {
+                return (
+                    `<li class="salesperson-item is-editing">` +
+                    `<input type="text" class="form-control salesperson-edit-input" data-index="${index}" value="${safe}" aria-label="Rename ${safe}" maxlength="60" autocomplete="off">` +
+                    `<div class="salesperson-actions">` +
+                    `<button type="button" class="btn btn-primary btn-sm salesperson-save-btn" data-index="${index}">Save</button>` +
+                    `<button type="button" class="btn btn-quiet btn-sm salesperson-cancel-btn" data-index="${index}">Cancel</button>` +
+                    `</div>` +
+                    `</li>`
+                );
+            }
+            return (
+                `<li class="salesperson-item">` +
+                `<span class="salesperson-name">${safe}</span>` +
+                `<div class="salesperson-actions">` +
+                `<button type="button" class="icon-btn salesperson-edit-btn" data-index="${index}" aria-label="Rename ${safe}" title="Rename"><i class="bi bi-pencil" aria-hidden="true"></i></button>` +
+                `<button type="button" class="icon-btn salesperson-delete-btn" data-index="${index}" aria-label="Delete ${safe}" title="Delete"><i class="bi bi-trash3" aria-hidden="true"></i></button>` +
+                `</div>` +
+                `</li>`
+            );
+        }).join("");
+    }
+
+    function toggleSalesByManager(forceOpen) {
+        const managerEl = document.getElementById("salesByManager");
+        const toggleBtn = document.getElementById("btnManageSalesBy");
+        if (!managerEl || !toggleBtn) return;
+
+        const nextOpen = typeof forceOpen === "boolean" ? forceOpen : managerEl.hidden;
+        editingSalesByIndex = -1;
+        clearSalesByManagerError();
+
+        const newInput = document.getElementById("salesByNewInput");
+        if (!nextOpen && newInput) newInput.value = "";
+
+        managerEl.hidden = !nextOpen;
+        toggleBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+        renderSalesByManager();
+
+        if (nextOpen) {
+            newInput?.focus();
+        }
+    }
+
+    function addSalesperson() {
+        const inputEl = document.getElementById("salesByNewInput");
+        if (!inputEl) return;
+        const cleaned = normalizeSalespersonName(inputEl.value);
+
+        if (!cleaned) {
+            setSalesByManagerError("Enter a salesperson name.");
+            inputEl.focus();
+            return;
+        }
+        if (salesByList.some((item) => item.toLowerCase() === cleaned.toLowerCase())) {
+            setSalesByManagerError("That name is already in the list.");
+            inputEl.focus();
+            return;
+        }
+
+        salesByList.push(cleaned);
+        saveSalesByList();
+        inputEl.value = "";
+        editingSalesByIndex = -1;
+        clearSalesByManagerError();
+
+        const selectEl = document.getElementById("salesBy");
+        const currentSelected = selectEl ? selectEl.value : "";
+        const nextSelected = currentSelected || cleaned;
+        renderSalesBySelect(nextSelected);
+        if (nextSelected) clearFieldError("salesBy");
+
+        renderSalesByManager();
+        inputEl.focus();
+    }
+
+    function startEditSalesperson(index) {
+        if (index < 0 || index >= salesByList.length) return;
+        editingSalesByIndex = index;
+        clearSalesByManagerError();
+        renderSalesByManager();
+        const editInput = document.querySelector(`#salesByList .salesperson-edit-input[data-index="${index}"]`);
+        if (editInput) {
+            editInput.focus();
+            editInput.select();
+        }
+    }
+
+    function cancelEditSalesperson() {
+        const previousIndex = editingSalesByIndex;
+        editingSalesByIndex = -1;
+        clearSalesByManagerError();
+        renderSalesByManager();
+        if (previousIndex >= 0) {
+            document.querySelector(`#salesByList .salesperson-edit-btn[data-index="${previousIndex}"]`)?.focus();
+        }
+    }
+
+    function saveEditSalesperson(index) {
+        if (index < 0 || index >= salesByList.length) return;
+        const editInput = document.querySelector(`#salesByList .salesperson-edit-input[data-index="${index}"]`);
+        if (!editInput) return;
+
+        const cleaned = normalizeSalespersonName(editInput.value);
+        if (!cleaned) {
+            setSalesByManagerError("Name cannot be empty.");
+            editInput.focus();
+            return;
+        }
+        const duplicate = salesByList.some(
+            (item, itemIndex) => itemIndex !== index && item.toLowerCase() === cleaned.toLowerCase()
+        );
+        if (duplicate) {
+            setSalesByManagerError("That name is already in the list.");
+            editInput.focus();
+            return;
+        }
+
+        const previousName = salesByList[index];
+        salesByList[index] = cleaned;
+        saveSalesByList();
+        editingSalesByIndex = -1;
+        clearSalesByManagerError();
+
+        const currentSelected = document.getElementById("salesBy")?.value || "";
+        renderSalesBySelect(currentSelected === previousName ? cleaned : currentSelected);
+        renderSalesByManager();
+        document.querySelector(`#salesByList .salesperson-edit-btn[data-index="${index}"]`)?.focus();
+    }
+
+    function deleteSalesperson(index) {
+        if (index < 0 || index >= salesByList.length) return;
+        const removedName = salesByList[index];
+        salesByList.splice(index, 1);
+        saveSalesByList();
+        editingSalesByIndex = -1;
+        clearSalesByManagerError();
+
+        const currentSelected = document.getElementById("salesBy")?.value || "";
+        renderSalesBySelect(currentSelected === removedName ? "" : currentSelected);
+        renderSalesByManager();
+
+        const nextFocusIndex = Math.min(index, salesByList.length - 1);
+        if (nextFocusIndex >= 0) {
+            document.querySelector(`#salesByList .salesperson-delete-btn[data-index="${nextFocusIndex}"]`)?.focus();
+        } else {
+            document.getElementById("salesByNewInput")?.focus();
         }
     }
 
@@ -1706,6 +1955,8 @@
         productRowCounter = 0;
         clearAllFieldErrors();
         clearPasteCustomerStatus();
+        toggleSalesByManager(false);
+        renderSalesBySelect("");
 
         const dateEl = document.getElementById("orderDate");
         if (dateEl) dateEl.value = common.formatDateForInput(common.getToday());
@@ -2134,6 +2385,73 @@
         document.getElementById("btnExtractCustomer")?.addEventListener("click", extractCustomerFromPaste);
         document.getElementById("btnClearPaste")?.addEventListener("click", clearCustomerPaste);
 
+        // Sales-by list editor
+        document.getElementById("btnManageSalesBy")?.addEventListener("click", () => toggleSalesByManager());
+        document.getElementById("btnCloseSalesByManager")?.addEventListener("click", () => {
+            toggleSalesByManager(false);
+            document.getElementById("salesBy")?.focus();
+        });
+        document.getElementById("btnAddSalesBy")?.addEventListener("click", addSalesperson);
+        const salesByNewInput = document.getElementById("salesByNewInput");
+        salesByNewInput?.addEventListener("input", clearSalesByManagerError);
+        salesByNewInput?.addEventListener("keydown", (event) => {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                addSalesperson();
+            } else if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                toggleSalesByManager(false);
+                document.getElementById("btnManageSalesBy")?.focus();
+            }
+        });
+        const salesByListEl = document.getElementById("salesByList");
+        salesByListEl?.addEventListener("click", (event) => {
+            const editBtn = event.target.closest(".salesperson-edit-btn");
+            if (editBtn) {
+                startEditSalesperson(Number(editBtn.dataset.index));
+                return;
+            }
+            const deleteBtn = event.target.closest(".salesperson-delete-btn");
+            if (deleteBtn) {
+                deleteSalesperson(Number(deleteBtn.dataset.index));
+                return;
+            }
+            const saveBtn = event.target.closest(".salesperson-save-btn");
+            if (saveBtn) {
+                saveEditSalesperson(Number(saveBtn.dataset.index));
+                return;
+            }
+            const cancelBtn = event.target.closest(".salesperson-cancel-btn");
+            if (cancelBtn) {
+                cancelEditSalesperson();
+            }
+        });
+        salesByListEl?.addEventListener("input", (event) => {
+            if (event.target.classList.contains("salesperson-edit-input")) {
+                clearSalesByManagerError();
+            }
+        });
+        salesByListEl?.addEventListener("keydown", (event) => {
+            if (!event.target.classList.contains("salesperson-edit-input")) return;
+            if (event.key === "Enter") {
+                event.preventDefault();
+                saveEditSalesperson(Number(event.target.dataset.index));
+            } else if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                cancelEditSalesperson();
+            }
+        });
+        document.getElementById("salesByManager")?.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                toggleSalesByManager(false);
+                document.getElementById("btnManageSalesBy")?.focus();
+            }
+        });
+
         const form = document.getElementById("insertOrderForm");
         form?.addEventListener("submit", (event) => {
             event.preventDefault();
@@ -2212,6 +2530,9 @@
         ui.init();
         ui.setupUserProfile();
         loadHiddenColumns();
+        loadSalesByList();
+        renderSalesBySelect("");
+        renderSalesByManager();
 
         const lengthSelect = document.getElementById("tableLength");
         if (lengthSelect) lengthSelect.value = String(currentPageLength);

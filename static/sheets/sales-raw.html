@@ -392,21 +392,52 @@
                                                 placeholder="—" inputmode="decimal" readonly>
                                         </div>
                                         <div class="field">
-                                            <label for="salesBy" class="form-label">Sales by <span class="req"
-                                                    aria-hidden="true">*</span></label>
+                                            <div class="field-label-row">
+                                                <label for="salesBy" class="form-label">Sales by <span class="req"
+                                                        aria-hidden="true">*</span></label>
+                                                <button type="button" class="salesperson-manage-toggle"
+                                                    id="btnManageSalesBy" aria-expanded="false"
+                                                    aria-controls="salesByManager">
+                                                    <i class="bi bi-pencil" aria-hidden="true"></i>
+                                                    <span>Manage</span>
+                                                </button>
+                                            </div>
                                             <select class="form-select" id="salesBy" required
                                                 aria-describedby="error_salesBy">
                                                 <option value="">Select salesperson</option>
-                                                <option value="Orki">Orki</option>
-                                                <option value="Fawzia">Fawzia</option>
-                                                <option value="Samia">Samia</option>
-                                                <option value="Durba">Durba</option>
-                                                <option value="Manajir">Manajir</option>
-                                                <option value="Fuad">Fuad</option>
                                             </select>
                                             <p class="field-error" id="error_salesBy" hidden>
                                                 <i class="bi bi-exclamation-circle" aria-hidden="true"></i><span></span>
                                             </p>
+                                        </div>
+                                        <div class="salesperson-manager" id="salesByManager" role="region"
+                                            aria-labelledby="salesByManagerHeading" hidden>
+                                            <div class="salesperson-manager-head">
+                                                <div class="salesperson-manager-heading">
+                                                    <span class="salesperson-manager-title"
+                                                        id="salesByManagerHeading">Salespeople</span>
+                                                    <span class="salesperson-count" id="salesByCount">0</span>
+                                                </div>
+                                                <button type="button" class="btn btn-quiet btn-sm"
+                                                    id="btnCloseSalesByManager">Done</button>
+                                            </div>
+                                            <div class="salesperson-add-row">
+                                                <input type="text" class="form-control" id="salesByNewInput"
+                                                    placeholder="Add salesperson name…"
+                                                    aria-label="New salesperson name" maxlength="60"
+                                                    autocomplete="off">
+                                                <button type="button" class="btn btn-quiet btn-sm"
+                                                    id="btnAddSalesBy">
+                                                    <i class="bi bi-plus-lg" aria-hidden="true"></i>
+                                                    <span>Add</span>
+                                                </button>
+                                            </div>
+                                            <p class="field-error" id="salesByManagerError" role="alert" hidden>
+                                                <i class="bi bi-exclamation-circle" aria-hidden="true"></i><span></span>
+                                            </p>
+                                            <ul class="salesperson-list" id="salesByList"
+                                                aria-label="Salesperson names"></ul>
+                                            <p class="salesperson-note">Saved in this browser. Updates the dropdown immediately.</p>
                                         </div>
                                     </div>
                                 </fieldset>
